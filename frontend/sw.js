@@ -1,7 +1,7 @@
 /**
- * AVENORA — Service Worker v58
+ * AVENORA — Service Worker v59
  *
- * Auto-refresh current page on sign-in / sign-out
+ * Remove top desktop nav-link bar
  * Deployment-aware: detects GitHub Pages vs Firebase Hosting automatically.
  *   GitHub Pages:      https://legend200711.github.io/AVENORA12/  → BASE = /AVENORA12
  *   Firebase Hosting:  https://<project>.web.app/                 → BASE = (empty string)
@@ -48,8 +48,8 @@ _messaging.onBackgroundMessage((payload) => {
 
 // ── Cache identity ───────────────────────────────────────────────────────────
 // SW_VERSION is embedded at build time so the diagnostic panel can read it.
-const SW_VERSION  = 'v58';
-const CACHE_NAME  = 'avenora-cache-v58';
+const SW_VERSION  = 'v59';
+const CACHE_NAME  = 'avenora-cache-v59';
 
 // Prefixes of ALL old caches that must be wiped on activate.
 // Covers every previous Avenora and Shadow Nexus name that may be installed
@@ -113,7 +113,8 @@ const OLD_CACHE_PREFIXES = [
   'avenora-cache-v55', // v55 — evict: Universe redesign — new pages, new identity
   'avenora-cache-v56', // v56 — evict: Creator Gallery video upload rebuild, nav cleanup
   'avenora-cache-v57', // v57 — evict: auto-refresh on login
-  // v57 = replaced by v58
+  'avenora-cache-v58', // v58 — evict: top nav bar removed
+  // v58 = replaced by v59
   'legend-cache',     // old legend-universe names
   'shadow-nexus',     // old Shadow Nexus caches
   'snx-cache',
