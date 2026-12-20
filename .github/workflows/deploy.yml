@@ -130,10 +130,10 @@ jobs:
             echo "  FAIL  direct upload buttons missing from channelstudio.js"
             exit 1
           fi
-          if grep -q "SW_VERSION.*v57\|avenora-cache-v57" frontend/sw.js; then
-            echo "  OK  SW v57 confirmed in sw.js"
+          if grep -q "SW_VERSION.*v58\|avenora-cache-v58" frontend/sw.js; then
+            echo "  OK  SW v58 confirmed in sw.js"
           else
-            echo "  FAIL  sw.js has not been bumped to v57"
+            echo "  FAIL  sw.js has not been bumped to v58"
             exit 1
           fi
 

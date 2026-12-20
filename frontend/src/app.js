@@ -14,8 +14,8 @@
  */
 
 // Build identifier — visible in DevTools console for version verification
-const AVENORA_BUILD = 'v57-2026-10-01';
-console.info('[AVENORA] Build:', AVENORA_BUILD, '— SW: avenora-cache-v57');
+const AVENORA_BUILD = 'v58-2026-12-20';
+console.info('[AVENORA] Build:', AVENORA_BUILD, '— SW: avenora-cache-v58');
 window.AVENORA_BUILD = AVENORA_BUILD;
 
 (function () {
@@ -531,6 +531,27 @@ window.AVENORA_BUILD = AVENORA_BUILD;
     LegendState.subscribe('user', (user) => {
       updateNavAuthState(user);
     });
+
+    // ── Auto-refresh on sign-in / sign-out ──────────────────
+    // When the signed-in identity changes after the first render (login,
+    // register, logout, account switch), re-render the current page so it
+    // shows the correct signed-in/out content without a manual refresh.
+    // Debounced so the null→user steps of an account switch, and the
+    // base-user → Firestore-profile update, produce a single re-render.
+    {
+      const _uidOf = (u) => (u && (u.uid || u.id)) || null;
+      let _lastUid = _uidOf(LegendState.get('user'));
+      let _authRefreshTimer = null;
+      LegendState.subscribe('user', (user) => {
+        const uid = _uidOf(user);
+        if (uid === _lastUid) return;
+        _lastUid = uid;
+        clearTimeout(_authRefreshTimer);
+        _authRefreshTimer = setTimeout(() => {
+          if (currentPage) renderPage(getPageFromHash());
+        }, 150);
+      });
+    }
 
     // Listen for logout events
     window.addEventListener('lu:logged-out', () => {
