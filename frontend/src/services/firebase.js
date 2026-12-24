@@ -2259,6 +2259,9 @@
     async getFirestore() { return getFirestore(); },
     /** Returns the Firestore SDK module (doc, onSnapshot, etc.) for direct use by page scripts. */
     async _loadModuleFirestore() { return loadModule('firestore'); },
+    /** Realtime Database singleton + SDK module (used by live.js for WebRTC signaling). */
+    getRTDB,
+    async _loadModuleDatabase() { return loadModule('database'); },
     /** Direct access to the cached Firestore instance (may be null before first use). */
     get _db() { return _db; },
     Auth:      FirebaseAuth,

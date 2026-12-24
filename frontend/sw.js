@@ -1,7 +1,7 @@
 /**
- * AVENORA — Service Worker v59
+ * AVENORA — Service Worker v60
  *
- * Remove mobile bottom nav bar
+ * Live video: viewers now receive the host's stream (WebRTC)
  * Deployment-aware: detects GitHub Pages vs Firebase Hosting automatically.
  *   GitHub Pages:      https://legend200711.github.io/AVENORA12/  → BASE = /AVENORA12
  *   Firebase Hosting:  https://<project>.web.app/                 → BASE = (empty string)
@@ -48,8 +48,8 @@ _messaging.onBackgroundMessage((payload) => {
 
 // ── Cache identity ───────────────────────────────────────────────────────────
 // SW_VERSION is embedded at build time so the diagnostic panel can read it.
-const SW_VERSION  = 'v59';
-const CACHE_NAME  = 'avenora-cache-v59';
+const SW_VERSION  = 'v60';
+const CACHE_NAME  = 'avenora-cache-v60';
 
 // Prefixes of ALL old caches that must be wiped on activate.
 // Covers every previous Avenora and Shadow Nexus name that may be installed
@@ -114,7 +114,7 @@ const OLD_CACHE_PREFIXES = [
   'avenora-cache-v56', // v56 — evict: Creator Gallery video upload rebuild, nav cleanup
   'avenora-cache-v57', // v57 — evict: auto-refresh on login
   'avenora-cache-v58', // v58 — evict: bottom nav removed
-  // v58 = replaced by v59
+  'avenora-cache-v59', // v59 — evict: live video for viewers
   'legend-cache',     // old legend-universe names
   'shadow-nexus',     // old Shadow Nexus caches
   'snx-cache',

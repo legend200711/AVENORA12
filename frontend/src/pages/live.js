@@ -11,6 +11,7 @@
  * Firebase services used:
  *   Firestore  liveRooms/{roomId}   — room metadata (status, title, hostId…)
  *   Auth       window.AvenoraFirebase.Auth  — current user
+ *   RTDB       liveSignaling/{hostUid} — WebRTC signaling (host video → viewers)
  *   MediaDevices.getUserMedia        — camera / mic for "Go Live" setup
  *
  * Stream handoff:
@@ -525,6 +526,8 @@ function _liveRoomHTML(roomId) {
       <!-- Video area -->
       <div style="background:#080808;border-radius:10px;overflow:hidden;margin-bottom:var(--space-md);aspect-ratio:16/9;position:relative">
         <video id="avlr-video" autoplay playsinline style="width:100%;height:100%;object-fit:contain;display:block"></video>
+        <div id="avlr-video-status" role="status" style="position:absolute;inset:0;align-items:center;justify-content:center;text-align:center;padding:16px;color:#fff;background:rgba(0,0,0,0.6);display:none"></div>
+        <button id="avlr-unmute" class="btn btn-primary btn-sm" style="position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:none">🔊 Tap for sound</button>
         <!-- ended-overlay: starts HIDDEN (display:none only — no second display value) -->
         <div id="avlr-ended-overlay" style="position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,0.85);display:none">
           <div style="font-size:2.5rem;margin-bottom:12px">📡</div>
@@ -572,10 +575,48 @@ async function _liveRoomInit(container, roomId) {
   let _isHost      = false;
   let _localStream = null;   // host's camera/mic stream (handed off from setup page)
   let _viewerCountUnsub = null;
+  let _stopVideo   = null;   // stops the WebRTC broadcast (host) or playback (viewer)
+  let _left        = false;  // set once the page is cleaned up
   let _streamEnded = false;  // guard — never flip to 'ended' more than once
   // Channel engine integration state — hoisted so cleanup() can access them
   let _channelHeartbeatTimer = null;
   let _channelStreamId = null;
+
+  function _setVideoStatus(text) {
+    const el = document.getElementById('avlr-video-status');
+    if (!el) return;
+    el.textContent   = text;
+    el.style.display = text ? 'flex' : 'none';
+  }
+
+  // Keep the stop function, or call it at once if the room closed meanwhile.
+  function _holdVideo(stop) {
+    if (_left || _streamEnded) stop(); else _stopVideo = stop;
+  }
+
+  function _stopMedia() {
+    if (_stopVideo) { _stopVideo(); _stopVideo = null; }
+    if (_localStream) { _localStream.getTracks().forEach(t => t.stop()); _localStream = null; }
+  }
+
+  // Phones block autoplay with sound: start muted and offer a sound button.
+  async function _playRemote(stream) {
+    const vid    = document.getElementById('avlr-video');
+    const unmute = document.getElementById('avlr-unmute');
+    if (!vid) return;
+    vid.srcObject = stream;
+    try {
+      await vid.play();
+    } catch (err) {
+      if (err.name !== 'NotAllowedError') return; // e.g. replaced by a newer stream
+      vid.muted = true;
+      if (unmute) {
+        unmute.style.display = '';
+        unmute.onclick = () => { vid.muted = false; vid.play().catch(() => {}); unmute.style.display = 'none'; };
+      }
+      vid.play().catch(e => console.warn('[AVL] Playback blocked:', e.message));
+    }
+  }
 
   // ── Helper: show the "Stream Ended" overlay exactly once ───────────
   function _showEndedOverlay() {
@@ -584,9 +625,8 @@ async function _liveRoomInit(container, roomId) {
     const overlay = document.getElementById('avlr-ended-overlay');
     if (overlay) {
       overlay.style.display = 'flex';
-      // Also stop local tracks if we're the host
-      if (_localStream) { _localStream.getTracks().forEach(t => t.stop()); _localStream = null; }
     }
+    _stopMedia();
   }
 
   try {
@@ -644,6 +684,28 @@ async function _liveRoomInit(container, roomId) {
           console.warn('[AVL] Could not re-acquire camera:', camErr);
         }
       }
+    }
+
+    // ── 3b. Live video: host sends, viewers receive ──────────────────
+    // Not awaited, so chat and room status never wait for the video.
+    const hostUid = roomData.ownerUid || roomData.hostId;
+    if (!_isHost) {
+      _avlWatchHost({ roomId, hostUid, onStream: _playRemote, onStatus: _setVideoStatus })
+        .then(_holdVideo)
+        .catch(err => {
+          console.error('[AVL] Live video unavailable:', err);
+          _setVideoStatus('Live video is unavailable. Please reload the page.');
+        });
+    } else if (_localStream) {
+      const onError = err => {
+        console.error('[AVL] Broadcast failed:', err);
+        _setVideoStatus('Viewers cannot see your video. Please reload the page.');
+      };
+      _avlHostBroadcast({ roomId, hostUid, stream: _localStream, onError })
+        .then(_holdVideo)
+        .catch(onError);
+    } else {
+      _setVideoStatus('No camera — viewers cannot see you. Allow camera and microphone access, then reload the page.');
     }
 
     // ── 4. Viewer count ──────────────────────────────────────────────
@@ -717,7 +779,11 @@ async function _liveRoomInit(container, roomId) {
     };
 
     // ── 8. Host controls ─────────────────────────────────────────────
-    let _camOn = true, _micOn = true;
+    // The setup page may have handed over a stream with camera or mic switched off.
+    let _camOn = _localStream?.getVideoTracks()[0]?.enabled ?? true;
+    let _micOn = _localStream?.getAudioTracks()[0]?.enabled ?? true;
+    document.getElementById('avlr-btn-cam').textContent = `📷 Cam: ${_camOn ? 'ON' : 'OFF'}`;
+    document.getElementById('avlr-btn-mic').textContent = `🎤 Mic: ${_micOn ? 'ON' : 'OFF'}`;
     // Note: _channelHeartbeatTimer and _channelStreamId are declared at function scope above
 
     AVLRoom.toggleCam = function () {
@@ -736,6 +802,7 @@ async function _liveRoomInit(container, roomId) {
 
     AVLRoom.endLive = async function () {
       if (!confirm('End your live stream?')) return;
+      _stopMedia();
       // Stop channel heartbeat
       clearInterval(_channelHeartbeatTimer);
       // Notify channel engine that live has ended
@@ -804,6 +871,7 @@ async function _liveRoomInit(container, roomId) {
 
   // ── Cleanup — runs when the SPA navigates away from this page ──────
   return async function cleanup() {
+    _left = true;
     // Unsubscribe Firestore listeners
     if (typeof _unsubRoom  === 'function') _unsubRoom();
     if (typeof _unsubChat  === 'function') _unsubChat();
@@ -826,7 +894,236 @@ async function _liveRoomInit(container, roomId) {
     // or accidental navigation should not kill the stream. The room stays live
     // until the host explicitly presses End Stream or the document is manually
     // updated. This matches how every real streaming platform behaves.
-    if (_localStream) { _localStream.getTracks().forEach(t => t.stop()); _localStream = null; }
+    _stopMedia();
+  };
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   LIVE VIDEO — WebRTC, one peer connection per viewer (host → viewer)
+
+   Signaling (Realtime Database, see database.rules.json):
+     liveSignaling/{hostUid}/viewers/{viewerUid}/
+       offer      { sid, roomId, sdp }   written by the viewer
+       viewerIce  { pushId: { sid, c } } written by the viewer
+       answer     { sid, sdp }           written by the host
+       hostIce    { pushId: { sid, c } } written by the host
+
+   Every connection attempt has its own `sid`, so leftovers from an earlier
+   attempt (or an earlier stream by the same host) are ignored.
+   ══════════════════════════════════════════════════════════════════════ */
+
+function _avlRtcConfig() {
+  // Set LU_CONFIG.iceServers to use a dedicated TURN provider.
+  const custom = window.LU_CONFIG && window.LU_CONFIG.iceServers;
+  if (Array.isArray(custom) && custom.length) return { iceServers: custom };
+  const turn = { username: 'openrelayproject', credential: 'openrelayproject' };
+  return {
+    iceServers: [
+      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+      { urls: 'turn:openrelay.metered.ca:80', ...turn },
+      { urls: 'turn:openrelay.metered.ca:443?transport=tcp', ...turn },
+    ],
+  };
+}
+
+/** Resolve RTDB + the signed-in Firebase uid (waits for the session to restore). */
+async function _avlSignaling() {
+  const fb = window.AvenoraFirebase;
+  const [db, sdk, auth] = await Promise.all([
+    fb.getRTDB(), fb._loadModuleDatabase(), fb.getFirebaseAuth(),
+  ]);
+  await auth.authStateReady();
+  return { db, sdk, uid: auth.currentUser ? auth.currentUser.uid : null };
+}
+
+/** Adds remote ICE candidates once each, holding them until the remote SDP is set. */
+function _avlIceSink(pc, sid) {
+  const seen = new Set();
+  let latest = null;
+  function flush() {
+    if (!latest || !pc.remoteDescription || pc.signalingState === 'closed') return;
+    for (const [key, item] of Object.entries(latest)) {
+      if (seen.has(key) || !item || item.sid !== sid) continue;
+      seen.add(key);
+      pc.addIceCandidate(JSON.parse(item.c)).catch(e => console.warn('[AVL] ICE candidate rejected:', e.message));
+    }
+  }
+  return { update(candidates) { latest = candidates; flush(); }, flush };
+}
+
+/** HOST: answer every viewer that asks for this room. Returns a stop function. */
+async function _avlHostBroadcast({ roomId, hostUid, stream, onError }) {
+  const { db, sdk, uid } = await _avlSignaling();
+  if (uid !== hostUid) throw new Error('Signed-in account does not own this room');
+  const { ref, set, push, remove, onValue } = sdk;
+  const base  = `liveSignaling/${hostUid}/viewers`;
+  const peers = new Map(); // viewerUid → { sid, pc, ice, timer }
+  let stopped = false;
+
+  function clearNode(viewerUid) {
+    remove(ref(db, `${base}/${viewerUid}/answer`)).catch(() => {});
+    remove(ref(db, `${base}/${viewerUid}/hostIce`)).catch(() => {});
+  }
+
+  async function answer(viewerUid, offer) {
+    const old = peers.get(viewerUid);
+    if (old) { clearTimeout(old.timer); old.pc.close(); }
+
+    const pc   = new RTCPeerConnection(_avlRtcConfig());
+    const peer = { sid: offer.sid, pc, ice: _avlIceSink(pc, offer.sid), timer: null };
+    peers.set(viewerUid, peer);
+    clearNode(viewerUid);
+
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    pc.onicecandidate = e => {
+      if (!e.candidate || stopped) return;
+      push(ref(db, `${base}/${viewerUid}/hostIce`), { sid: peer.sid, c: JSON.stringify(e.candidate) })
+        .catch(err => console.warn('[AVL] Host ICE write failed:', err.message));
+    };
+    pc.onconnectionstatechange = () => {
+      clearTimeout(peer.timer);
+      // The entry stays in `peers` so the same offer is not answered twice;
+      // the viewer comes back with a new sid.
+      if (pc.connectionState === 'failed') pc.close();
+      if (pc.connectionState === 'disconnected') peer.timer = setTimeout(() => pc.close(), 15000);
+    };
+
+    try {
+      await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+      await pc.setLocalDescription(await pc.createAnswer());
+      if (stopped || peers.get(viewerUid) !== peer) return;
+      await set(ref(db, `${base}/${viewerUid}/answer`), { sid: peer.sid, sdp: pc.localDescription.sdp });
+      peer.ice.flush();
+    } catch (err) {
+      if (peers.get(viewerUid) !== peer) return; // superseded by a newer attempt
+      console.warn('[AVL] Could not answer viewer:', err);
+      pc.close();
+    }
+  }
+
+  const unsub = onValue(ref(db, base), snap => {
+    for (const [viewerUid, node] of Object.entries(snap.val() || {})) {
+      const offer = node.offer;
+      if (!offer || offer.roomId !== roomId || !offer.sid || !offer.sdp) continue;
+      if (peers.get(viewerUid)?.sid !== offer.sid) answer(viewerUid, offer);
+      peers.get(viewerUid).ice.update(node.viewerIce);
+    }
+  }, onError);
+
+  return function stop() {
+    if (stopped) return;
+    stopped = true;
+    unsub();
+    peers.forEach((peer, viewerUid) => {
+      clearTimeout(peer.timer);
+      peer.pc.close();
+      clearNode(viewerUid);
+    });
+    peers.clear();
+  };
+}
+
+/** VIEWER: connect to the host, reconnecting until stopped. Returns a stop function. */
+async function _avlWatchHost({ roomId, hostUid, onStream, onStatus }) {
+  const { db, sdk, uid } = await _avlSignaling();
+  if (!uid) { onStatus('Sign in to watch this stream.'); return () => {}; }
+  const { ref, set, push, remove, onValue, onDisconnect } = sdk;
+  const base        = `liveSignaling/${hostUid}/viewers/${uid}`;
+  const offerRef    = ref(db, `${base}/offer`);
+  const iceRef      = ref(db, `${base}/viewerIce`);
+  let stopped = false, attempt = 0, retryTimer = null, closeCurrent = () => {};
+
+  function retry(message, delay) {
+    if (stopped) return;
+    onStatus(message);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, delay);
+  }
+
+  async function connect() {
+    if (stopped) return;
+    clearTimeout(retryTimer);
+    closeCurrent();
+    attempt++;
+
+    const sid   = push(offerRef).key; // unique id, nothing is written
+    const pc    = new RTCPeerConnection(_avlRtcConfig());
+    const ice   = _avlIceSink(pc, sid);
+    const media = new MediaStream();
+    const subs  = [];
+    let answered = false, closed = false;
+    closeCurrent = () => { closed = true; subs.forEach(u => u()); pc.close(); };
+
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.ontrack = e => { media.addTrack(e.track); };
+    pc.onconnectionstatechange = () => {
+      if (closed) return;
+      const state = pc.connectionState;
+      if (state === 'connected') {
+        clearTimeout(retryTimer);
+        attempt = 0;
+        onStatus('');
+        onStream(media);
+      } else if (state === 'disconnected') {
+        retry('Connection lost — reconnecting…', 5000);
+      } else if (state === 'failed') {
+        retry('Could not reach the host — retrying…', Math.min(2000 * attempt, 15000));
+      }
+    };
+
+    try {
+      const offer = await pc.createOffer();
+      // Clear the previous attempt, and have the server clean up if we vanish.
+      await Promise.all([
+        remove(iceRef), onDisconnect(offerRef).remove(), onDisconnect(iceRef).remove(),
+      ]);
+      if (closed) return;
+      pc.onicecandidate = e => {
+        if (!e.candidate || closed) return;
+        push(iceRef, { sid, c: JSON.stringify(e.candidate) })
+          .catch(err => console.warn('[AVL] Viewer ICE write failed:', err.message));
+      };
+      await pc.setLocalDescription(offer);
+      await set(offerRef, { sid, roomId, sdp: offer.sdp });
+      if (closed) return;
+
+      const onDenied = err => fail(err);
+      subs.push(onValue(ref(db, `${base}/answer`), async snap => {
+        const a = snap.val();
+        if (!a || a.sid !== sid || answered || closed) return;
+        answered = true;
+        try {
+          await pc.setRemoteDescription({ type: 'answer', sdp: a.sdp });
+          ice.flush();
+        } catch (err) { fail(err); }
+      }, onDenied));
+      subs.push(onValue(ref(db, `${base}/hostIce`), snap => ice.update(snap.val()), onDenied));
+
+      // Never connected: ask again with a fresh offer.
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retry(answered ? 'Could not reach the host — retrying…' : 'Waiting for the host’s video…', 0);
+      }, 15000);
+    } catch (err) { fail(err); }
+
+    function fail(err) {
+      if (closed) return;
+      console.error('[AVL] Live video connection failed:', err);
+      retry('Could not connect to the video — retrying…', Math.min(2000 * attempt, 15000));
+    }
+  }
+
+  onStatus('Connecting to live video…');
+  connect();
+
+  return function stop() {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(retryTimer);
+    closeCurrent();
+    remove(offerRef).catch(() => {});
+    remove(iceRef).catch(() => {});
   };
 }
 

@@ -14,8 +14,8 @@
  */
 
 // Build identifier — visible in DevTools console for version verification
-const AVENORA_BUILD = 'v59-2026-12-20';
-console.info('[AVENORA] Build:', AVENORA_BUILD, '— SW: avenora-cache-v59');
+const AVENORA_BUILD = 'v60-2026-12-24';
+console.info('[AVENORA] Build:', AVENORA_BUILD, '— SW: avenora-cache-v60');
 window.AVENORA_BUILD = AVENORA_BUILD;
 
 (function () {
@@ -624,7 +624,8 @@ window.AVENORA_BUILD = AVENORA_BUILD;
         // Set up hash change listener before returning
         window.addEventListener('hashchange', async () => {
           const newPage = getPageFromHash();
-          if (newPage !== currentPage) {
+          // live-room/{id}: a new id is a different room, so render again
+          if (newPage !== currentPage || newPage === 'live-room') {
             await renderPage(newPage);
             if (window.AvenoraFirebase?.Analytics) {
               window.AvenoraFirebase.Analytics.logPageView(newPage);
@@ -647,7 +648,8 @@ window.AVENORA_BUILD = AVENORA_BUILD;
     // Hash change routing
     window.addEventListener('hashchange', async () => {
       const newPage = getPageFromHash();
-      if (newPage !== currentPage) {
+      // live-room/{id}: a new id is a different room, so render again
+      if (newPage !== currentPage || newPage === 'live-room') {
         await renderPage(newPage);
         if (window.AvenoraFirebase?.Analytics) {
           window.AvenoraFirebase.Analytics.logPageView(newPage);
