@@ -632,7 +632,7 @@ async function _liveRoomInit(container, roomId) {
   try {
     const fs = await _avlFirestore();
     const { doc, getDoc, updateDoc, onSnapshot, collection, addDoc,
-            query, orderBy, limit, serverTimestamp, increment } = await _avlFSImports();
+            query, orderBy, limit, serverTimestamp } = await _avlFSImports();
 
     // ── 1. Load the room document ────────────────────────────────────
     // Use server-side getDoc; ignore pending-writes snapshots for this
@@ -701,23 +701,19 @@ async function _liveRoomInit(container, roomId) {
         console.error('[AVL] Broadcast failed:', err);
         _setVideoStatus('Viewers cannot see your video. Please reload the page.');
       };
-      _avlHostBroadcast({ roomId, hostUid, stream: _localStream, onError })
+      // Firestore rules let only the host update the room, so the host keeps the count.
+      const onViewerCount = viewerCount => {
+        updateDoc(doc(fs, 'liveRooms', roomId), { viewerCount })
+          .catch(err => console.warn('[AVL] Viewer count update failed:', err.message));
+      };
+      _avlHostBroadcast({ roomId, hostUid, stream: _localStream, onError, onViewerCount })
         .then(_holdVideo)
         .catch(onError);
     } else {
       _setVideoStatus('No camera — viewers cannot see you. Allow camera and microphone access, then reload the page.');
     }
 
-    // ── 4. Viewer count ──────────────────────────────────────────────
-    // Increment on enter; decrement when the cleanup function runs.
-    // Only for non-host viewers so the host's own view doesn't inflate the count.
-    if (!_isHost && myUid) {
-      try {
-        await updateDoc(doc(fs, 'liveRooms', roomId), { viewerCount: increment(1) });
-      } catch { /* non-critical */ }
-    }
-
-    // ── 5. Watch room status (real-time) ────────────────────────────
+    // ── 4. Watch room status (real-time) ────────────────────────────
     // Guard against Firestore's "pending writes" snapshots: when a document
     // is first created the local SDK fires a snapshot immediately with
     // `hasPendingWrites: true` and server timestamps set to null.
@@ -728,11 +724,11 @@ async function _liveRoomInit(container, roomId) {
         _showEndedOverlay();
         return;
       }
-      // Skip snapshots that are still in-flight to the server
-      if (snap.metadata.hasPendingWrites) return;
-
       const d = snap.data() || {};
+      // Ignore 'ended' while the write is still in flight to the server. The
+      // viewer count must not wait: the host only ever sees its own writes.
       if (d.status === 'ended') {
+        if (snap.metadata.hasPendingWrites) return;
         _showEndedOverlay();
         return;
       }
@@ -742,7 +738,7 @@ async function _liveRoomInit(container, roomId) {
       if (el) el.textContent = `${d.viewerCount || 0} watching`;
     });
 
-    // ── 6. Live chat ─────────────────────────────────────────────────
+    // ── 5. Live chat ─────────────────────────────────────────────────
     const chatQ = query(
       collection(fs, 'liveRooms', roomId, 'liveMessages'),
       orderBy('ts', 'asc'),
@@ -761,7 +757,7 @@ async function _liveRoomInit(container, roomId) {
       chatEl.scrollTop = chatEl.scrollHeight;
     });
 
-    // ── 7. Chat send ─────────────────────────────────────────────────
+    // ── 6. Chat send ─────────────────────────────────────────────────
     AVLRoom.sendChat = async function () {
       if (!user) { Modal.open('auth-modal'); return; }
       const input = document.getElementById('avlr-chat-input');
@@ -778,7 +774,7 @@ async function _liveRoomInit(container, roomId) {
       } catch (e) { console.warn('[AVL] Chat send failed:', e); }
     };
 
-    // ── 8. Host controls ─────────────────────────────────────────────
+    // ── 7. Host controls ─────────────────────────────────────────────
     // The setup page may have handed over a stream with camera or mic switched off.
     let _camOn = _localStream?.getVideoTracks()[0]?.enabled ?? true;
     let _micOn = _localStream?.getAudioTracks()[0]?.enabled ?? true;
@@ -821,7 +817,7 @@ async function _liveRoomInit(container, roomId) {
       navigateTo('live');
     };
 
-    // ── 9. Notify channel engine if host is admin/founder ─────────────
+    // ── 8. Notify channel engine if host is admin/founder ─────────────
     // This wires live.js into the 24-hour channel so when an admin goes live
     // the channel automatically switches to their feed.
     if (_isHost) {
@@ -879,15 +875,6 @@ async function _liveRoomInit(container, roomId) {
     // Stop channel heartbeat if host navigates away (channel engine's 30s watchdog
     // will detect the dropped heartbeat and auto-transition to fallback)
     clearInterval(_channelHeartbeatTimer);
-
-    // Decrement viewer count when a non-host leaves
-    if (!_isHost && (user?.uid || user?.id)) {
-      try {
-        const fs2 = await _avlFirestore();
-        const { doc: _doc, updateDoc: _upd, increment: _inc } = await _avlFSImports();
-        await _upd(_doc(fs2, 'liveRooms', roomId), { viewerCount: _inc(-1) });
-      } catch { /* non-critical */ }
-    }
 
     // Stop local tracks if the host navigated away without pressing End Stream.
     // We intentionally do NOT mark the room as 'ended' here — a page refresh
@@ -952,13 +939,20 @@ function _avlIceSink(pc, sid) {
 }
 
 /** HOST: answer every viewer that asks for this room. Returns a stop function. */
-async function _avlHostBroadcast({ roomId, hostUid, stream, onError }) {
+async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCount }) {
   const { db, sdk, uid } = await _avlSignaling();
   if (uid !== hostUid) throw new Error('Signed-in account does not own this room');
   const { ref, set, push, remove, onValue } = sdk;
   const base  = `liveSignaling/${hostUid}/viewers`;
   const peers = new Map(); // viewerUid → { sid, pc, ice, timer }
-  let stopped = false;
+  let stopped = false, lastCount = null;
+
+  // Only peers actually receiving video count as watching.
+  function reportCount() {
+    let count = 0;
+    if (!stopped) peers.forEach(p => { if (p.pc.connectionState === 'connected') count++; });
+    if (count !== lastCount) { lastCount = count; onViewerCount(count); }
+  }
 
   function clearNode(viewerUid) {
     remove(ref(db, `${base}/${viewerUid}/answer`)).catch(() => {});
@@ -973,6 +967,7 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError }) {
     const peer = { sid: offer.sid, pc, ice: _avlIceSink(pc, offer.sid), timer: null };
     peers.set(viewerUid, peer);
     clearNode(viewerUid);
+    reportCount();
 
     stream.getTracks().forEach(t => pc.addTrack(t, stream));
     pc.onicecandidate = e => {
@@ -986,6 +981,7 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError }) {
       // the viewer comes back with a new sid.
       if (pc.connectionState === 'failed') pc.close();
       if (pc.connectionState === 'disconnected') peer.timer = setTimeout(() => pc.close(), 15000);
+      reportCount();
     };
 
     try {
@@ -1001,6 +997,7 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError }) {
     }
   }
 
+  reportCount(); // clears a number left over from before a refresh
   const unsub = onValue(ref(db, base), snap => {
     for (const [viewerUid, node] of Object.entries(snap.val() || {})) {
       const offer = node.offer;
@@ -1020,6 +1017,7 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError }) {
       clearNode(viewerUid);
     });
     peers.clear();
+    reportCount();
   };
 }
 
