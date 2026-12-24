@@ -534,6 +534,7 @@ function _liveRoomHTML(roomId) {
         <div id="avlr-host-controls" class="avlr-host-controls" style="display:none">
           <button id="avlr-btn-cam" class="avlr-btn" onclick="AVLRoom.toggleCam()">📷 Cam: ON</button>
           <button id="avlr-btn-mic" class="avlr-btn" onclick="AVLRoom.toggleMic()">🎤 Mic: ON</button>
+          <button id="avlr-btn-flip" class="avlr-btn" onclick="AVLRoom.flipCam()" style="display:none">🔄 Flip</button>
           <button class="avlr-btn avlr-btn-end" onclick="AVLRoom.endLive()">⏹ End Stream</button>
         </div>
         <div id="avlr-chat" class="avlr-chat" aria-label="Live chat"><p>Chat loading…</p></div>
@@ -605,6 +606,7 @@ async function _liveRoomInit(container, roomId) {
   let _unsubChat   = null;
   let _isHost      = false;
   let _localStream = null;   // host's camera/mic stream (handed off from setup page)
+  let _broadcast   = null;   // host: the running broadcast
   let _stopVideo   = null;   // stops the WebRTC broadcast (host) or playback (viewer)
   let _left        = false;  // set once the page is cleaned up
   let _streamEnded = false;  // guard — never flip to 'ended' more than once
@@ -825,7 +827,7 @@ async function _liveRoomInit(container, roomId) {
           .catch(err => console.warn('[AVL] Viewer count update failed:', err.message));
       };
       _avlHostBroadcast({ roomId, hostUid, stream: _localStream, onError, onViewerCount, onLikes: _receiveLikes })
-        .then(_holdVideo)
+        .then(broadcast => { _broadcast = broadcast; _holdVideo(broadcast.stop); })
         .catch(onError);
     } else {
       _setVideoStatus('No camera — viewers cannot see you. Allow camera and microphone access, then reload the page.');
@@ -913,6 +915,51 @@ async function _liveRoomInit(container, roomId) {
       const btn = document.getElementById('avlr-btn-cam');
       if (btn) btn.textContent = `📷 Cam: ${_camOn ? 'ON' : 'OFF'}`;
       if (_localStream) _localStream.getVideoTracks().forEach(t => { t.enabled = _camOn; });
+    };
+
+    // Offer the flip button only where there is another camera to flip to.
+    if (_isHost && _localStream?.getVideoTracks().length) {
+      navigator.mediaDevices.enumerateDevices().then(devices => {
+        if (devices.filter(d => d.kind === 'videoinput').length > 1) {
+          document.getElementById('avlr-btn-flip').style.display = '';
+        }
+      }).catch(() => {});
+    }
+
+    AVLRoom.flipCam = async function () {
+      const btn      = document.getElementById('avlr-btn-flip');
+      const oldTrack = _localStream?.getVideoTracks()[0];
+      if (!oldTrack || btn.disabled) return;
+      btn.disabled = true;
+
+      const openCamera = async facingMode =>
+        (await navigator.mediaDevices.getUserMedia({ video: { facingMode } })).getVideoTracks()[0];
+      const current = oldTrack.getSettings().facingMode === 'environment' ? 'environment' : 'user';
+      const other   = current === 'user' ? 'environment' : 'user';
+      try {
+        // Many phones allow only one open camera, so close this one first. The
+        // old track stays in the stream so viewers joining now still get video.
+        oldTrack.stop();
+        let track;
+        try {
+          track = await openCamera({ exact: other });
+        } catch (err) {
+          console.warn('[AVL] Could not switch camera:', err.name);
+          track = await openCamera(current); // go back to the one that worked
+          Toast.error('Could not switch camera.');
+        }
+        if (!_localStream) { track.stop(); return; } // the live ended meanwhile
+        track.enabled = _camOn;
+        _localStream.removeTrack(oldTrack);
+        _localStream.addTrack(track);
+        document.getElementById('avlr-video').srcObject = _localStream;
+        await _broadcast?.replaceVideo(track);
+      } catch (err) {
+        console.error('[AVL] Camera lost while switching:', err);
+        _setVideoStatus('Your camera stopped. Please reload the page to turn it back on.');
+      } finally {
+        btn.disabled = false;
+      }
     };
 
     AVLRoom.toggleMic = function () {
@@ -1057,7 +1104,7 @@ function _avlIceSink(pc, sid) {
   return { update(candidates) { latest = candidates; flush(); }, flush };
 }
 
-/** HOST: answer every viewer that asks for this room. Returns a stop function. */
+/** HOST: answer every viewer that asks for this room. Returns { stop, replaceVideo }. */
 async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCount, onLikes }) {
   const { db, sdk, uid } = await _avlSignaling();
   if (uid !== hostUid) throw new Error('Signed-in account does not own this room');
@@ -1132,7 +1179,16 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCou
     }
   }, onError);
 
-  return function stop() {
+  // Swap the camera for everyone watching, without reconnecting them.
+  function replaceVideo(track) {
+    return Promise.all([...peers.values()].map(({ pc }) => {
+      const sender = pc.getSenders().find(s => s.track?.kind === 'video');
+      return sender?.replaceTrack(track)
+        .catch(err => console.warn('[AVL] Could not switch camera for a viewer:', err.message));
+    }));
+  }
+
+  function stop() {
     if (stopped) return;
     stopped = true;
     unsub();
@@ -1143,7 +1199,9 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCou
     });
     peers.clear();
     reportCount();
-  };
+  }
+
+  return { stop, replaceVideo };
 }
 
 /** VIEWER: connect to the host, reconnecting until stopped. Returns a stop function. */

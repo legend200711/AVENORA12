@@ -39,7 +39,9 @@
 }
 .avlr-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .avlr-btn-end { margin-left: auto; background: #b81414; }
-.avlr-host-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.avlr-host-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.avlr-host-controls .avlr-btn { padding: 0 9px; font-size: 0.78rem; }
+.avlr-btn:disabled { opacity: 0.6; }
 
 .avlr-chat {
   max-width: 560px; max-height: 30vh; margin-bottom: 8px; overflow-y: auto;
@@ -57,7 +59,7 @@
 }
 .avlr-row input::placeholder { color: rgba(255,255,255,0.7); }
 .avlr-like { font-weight: 700; font-variant-numeric: tabular-nums; }
-.avlr-like:disabled { cursor: default; }
+.avlr-like:disabled { cursor: default; opacity: 1; }
 
 .avlr-unmute { position: absolute; top: 50%; left: 50%; z-index: 3; transform: translate(-50%, -50%); display: none; }
 .avlr-ended {
