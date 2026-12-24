@@ -862,6 +862,11 @@ async function _liveRoomInit(container, roomId) {
       empty.textContent = 'No one is watching yet.';
       panel.append(empty);
     }
+    if (_broadcast) {
+      const note = document.createElement('p');
+      note.textContent = `Video quality: ${_broadcast.qualityName()} (changes by itself)`;
+      heading.after(note); // above the names, so a long list does not hide it
+    }
   }
 
   // The two panels share the same spot, so only one is open at a time.
@@ -1224,6 +1229,11 @@ async function _liveRoomInit(container, roomId) {
         roomId, hostUid, tracksFor: _tracksFor, onError, onViewerCount, onLikes: _receiveLikes,
         onGuestMessage: _onGuestMessage, onViewerGone: _dropGuest,
         onViewersChanged: _drawViewerPanel, isBlocked: _isBlocked,
+        // The host's own preview plays exactly what is sent.
+        pictureSide: () => {
+          const video = document.getElementById('avlr-video');
+          return video ? Math.min(video.videoWidth, video.videoHeight) : 0;
+        },
       })
         .then(broadcast => { _broadcast = broadcast; _holdVideo(broadcast.stop); })
         .catch(onError);
@@ -1522,26 +1532,122 @@ function _avlIceSink(pc, sid) {
   return { update(candidates) { latest = candidates; flush(); }, flush };
 }
 
-/** HOST: answer every viewer that asks for this room. Returns { stop, refreshTracks, streamFrom, sendGuest, dropViewer, viewers }. */
+// The host's phone encodes and uploads one copy of the video per person
+// watching, so each copy gets smaller as the crowd grows.
+// `side` is the most pixels across the narrow side; the picture is never enlarged.
+const _AVL_QUALITY = [
+  { name: 'High',   upTo: 3,        side: 720, fps: 30, kbps: 1500 },
+  { name: 'Good',   upTo: 6,        side: 540, fps: 24, kbps: 900 },
+  { name: 'Medium', upTo: 12,       side: 480, fps: 20, kbps: 500 },
+  { name: 'Low',    upTo: 20,       side: 360, fps: 15, kbps: 300 },
+  { name: 'Lowest', upTo: Infinity, side: 270, fps: 12, kbps: 180 },
+];
+
+/**
+ * Picks the quality level from the crowd size and from how the phone copes.
+ * Goes down at once when people join; comes back up slowly, so the picture
+ * does not keep jumping.
+ */
+function _avlQualityPicker() {
+  const last = _AVL_QUALITY.length - 1;
+  const levelFor = count => _AVL_QUALITY.findIndex(q => count <= q.upTo);
+  let crowd = 0;                              // level for the crowd size
+  let strain = 0;                             // extra levels down because the phone struggles
+  let busy = 0, calm = 0, smaller = 0;        // checks in a row
+  let calmNeeded = 6;                         // grows each time the phone struggles
+  return {
+    level: () => Math.min(last, crowd + strain),
+    joined(count) { crowd = Math.max(crowd, levelFor(count)); },
+    /** Every 5 seconds. */
+    check(count, struggling) {
+      smaller = levelFor(count) < crowd ? smaller + 1 : 0;
+      if (smaller >= 2) { crowd = levelFor(count); smaller = 0; }
+      busy = struggling ? busy + 1 : 0;
+      calm = struggling ? 0 : calm + 1;
+      if (busy >= 3 && crowd + strain < last) {
+        strain++;
+        busy = 0;
+        calmNeeded = Math.min(calmNeeded * 2, 60);
+      } else if (calm >= calmNeeded && strain) {
+        strain--;
+        calm = 0;
+      }
+    },
+  };
+}
+
+/** HOST: answer every viewer that asks for this room. Returns { stop, refreshTracks, streamFrom, sendGuest, dropViewer, viewers, qualityName }. */
 async function _avlHostBroadcast({
-  roomId, hostUid, tracksFor, onError, onViewerCount, onLikes, onGuestMessage, onViewerGone, onViewersChanged, isBlocked,
+  roomId, hostUid, tracksFor, onError, onViewerCount, onLikes, onGuestMessage, onViewerGone, onViewersChanged, isBlocked, pictureSide,
 }) {
   const { db, sdk, uid } = await _avlSignaling();
   if (uid !== hostUid) throw new Error('Signed-in account does not own this room');
   const { ref, set, push, remove, onValue } = sdk;
   const base  = `liveSignaling/${hostUid}/viewers`;
-  const peers = new Map(); // viewerUid → { sid, pc, ice, timer, guest }
+  const peers = new Map(); // viewerUid → { sid, pc, ice, timer, guest, tuned, tuning }
   let stopped = false, lastCount = null;
+  const quality = _avlQualityPicker();
 
   // Only peers actually receiving video count as watching.
   function reportCount() {
     const count = viewers().length;
+    quality.joined(count);
+    peers.forEach(tune);
     if (count !== lastCount) { lastCount = count; onViewerCount(count); }
     onViewersChanged(); // someone may have left just as someone else joined
   }
   function viewers() {
     return [...peers].filter(([, p]) => p.pc.connectionState === 'connected').map(([uid]) => uid);
   }
+
+  const videoSender = pc => pc.getTransceivers().find(t => t.receiver.track.kind === 'video')?.sender;
+
+  /** Bring one viewer's copy to the current quality, without reconnecting. */
+  function tune(peer) {
+    if (stopped || peer.tuning || peer.pc.connectionState !== 'connected') return;
+    const level = quality.level();
+    const side  = pictureSide();
+    const want  = `${level}/${side}`;
+    if (peer.tuned === want) return;
+    const sender = videoSender(peer.pc);
+    const params = sender?.getParameters();
+    if (!params?.encodings?.length) return; // not ready yet; the next check retries
+    const q = _AVL_QUALITY[level];
+    Object.assign(params.encodings[0], {
+      maxBitrate: q.kbps * 1000,
+      maxFramerate: q.fps,
+      scaleResolutionDownBy: Math.max(1, side / q.side),
+    });
+    peer.tuning = true;
+    sender.setParameters(params).then(() => {
+      peer.tuned  = want;
+      peer.tuning = false;
+      tune(peer); // the quality may have changed meanwhile
+    }, err => {
+      peer.tuning = false; // the next check retries
+      console.warn('[AVL] Could not change video quality:', err.message);
+    });
+  }
+
+  /** True when the phone's processor is holding back at least half of the copies. */
+  async function isStruggling() {
+    const connected = [...peers.values()].filter(p => p.pc.connectionState === 'connected');
+    const held = await Promise.all(connected.map(async ({ pc }) => {
+      try {
+        const stats = await videoSender(pc).getStats();
+        return [...stats.values()].some(s => s.type === 'outbound-rtp' && s.qualityLimitationReason === 'cpu');
+      } catch { return false; } // closed meanwhile
+    }));
+    return connected.length > 0 && held.filter(Boolean).length * 2 >= connected.length;
+  }
+  const qualityTimer = setInterval(async () => {
+    const struggling = await isStruggling();
+    if (stopped) return;
+    const before = quality.level();
+    quality.check(viewers().length, struggling);
+    peers.forEach(tune); // also picks up a changed picture size
+    if (quality.level() !== before) onViewersChanged();
+  }, 5000);
 
   function clearNode(viewerUid) {
     remove(ref(db, `${base}/${viewerUid}/answer`)).catch(() => {});
@@ -1640,6 +1746,7 @@ async function _avlHostBroadcast({
   function stop() {
     if (stopped) return;
     stopped = true;
+    clearInterval(qualityTimer);
     unsub();
     peers.forEach((peer, viewerUid) => {
       clearTimeout(peer.timer);
@@ -1661,7 +1768,10 @@ async function _avlHostBroadcast({
     reportCount();
   }
 
-  return { stop, refreshTracks, streamFrom, sendGuest, dropViewer, viewers };
+  return {
+    stop, refreshTracks, streamFrom, sendGuest, dropViewer, viewers,
+    qualityName: () => _AVL_QUALITY[quality.level()].name,
+  };
 }
 
 /** VIEWER: connect to the host, reconnecting until stopped. Returns { stop, sendCamera }. */
