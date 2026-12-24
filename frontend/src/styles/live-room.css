@@ -80,3 +80,17 @@
   .avlr-heart { animation-name: avlr-fade; }
   @keyframes avlr-fade { from { opacity: 1; } to { opacity: 0; } }
 }
+
+/* Guest boxes */
+@media (orientation: portrait) { .avlr-boxes > video { object-position: 50% 30%; } } /* leaves room for chat below */
+.avlr-boxes .avlr-chat { max-height: 18vh; }
+.avlr-attention { background: #b8860b; }
+.avlr-panel {
+  position: absolute; left: 12px; right: 12px; bottom: 45%; z-index: 4;
+  max-width: 480px; max-height: 45%; margin: 0 auto; padding: 14px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px;
+  border: 1px solid rgba(255,255,255,0.2); border-radius: 14px; background: rgba(12,12,20,0.95);
+}
+.avlr-panel p { margin: 0; }
+/* Hidden players for the mixer; must stay "visible" or phones pause them. */
+.avlr-sources { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0.01; pointer-events: none; }

@@ -205,7 +205,7 @@ async function _liveHubInit(container) {
       _setupStream.getAudioTracks().forEach(t => { t.enabled = _micOn; });
     }
     const btn = document.getElementById('avl-btn-mic');
-    if (btn) btn.textContent = `🎤 Mic: ${_micOn ? 'ON' : 'OFF'}`;
+    if (btn) btn.textContent = `🎤 ${_micOn ? 'ON' : 'OFF'}`;
   };
 
   AVLive.flipCamera = async function () {
@@ -532,10 +532,17 @@ function _liveRoomHTML(roomId) {
       <div class="avlr-bottom">
         <!-- Host controls (shown for room creator) -->
         <div id="avlr-host-controls" class="avlr-host-controls" style="display:none">
-          <button id="avlr-btn-cam" class="avlr-btn" onclick="AVLRoom.toggleCam()">📷 Cam: ON</button>
-          <button id="avlr-btn-mic" class="avlr-btn" onclick="AVLRoom.toggleMic()">🎤 Mic: ON</button>
+          <button id="avlr-btn-cam" class="avlr-btn" onclick="AVLRoom.toggleCam()" aria-label="Camera">📷 ON</button>
+          <button id="avlr-btn-mic" class="avlr-btn" onclick="AVLRoom.toggleMic()" aria-label="Microphone">🎤 ON</button>
           <button id="avlr-btn-flip" class="avlr-btn" onclick="AVLRoom.flipCam()" style="display:none">🔄 Flip</button>
-          <button class="avlr-btn avlr-btn-end" onclick="AVLRoom.endLive()">⏹ End Stream</button>
+          <button id="avlr-btn-guests" class="avlr-btn" onclick="AVLRoom.toggleGuestPanel()">👥 Guests</button>
+          <button class="avlr-btn avlr-btn-end" onclick="AVLRoom.endLive()">⏹ End</button>
+        </div>
+        <!-- Viewer controls: ask to join, then own camera and mic -->
+        <div id="avlr-guest-controls" class="avlr-host-controls" style="display:none">
+          <button id="avlr-join" class="avlr-btn" onclick="AVLRoom.join()">🙋 Join live</button>
+          <button id="avlr-guest-cam" class="avlr-btn" onclick="AVLRoom.toggleGuestMedia('video')" aria-label="Camera" style="display:none">📷 ON</button>
+          <button id="avlr-guest-mic" class="avlr-btn" onclick="AVLRoom.toggleGuestMedia('audio')" aria-label="Microphone" style="display:none">🎤 ON</button>
         </div>
         <div id="avlr-chat" class="avlr-chat" aria-label="Live chat"><p>Chat loading…</p></div>
         <div id="avlr-chat-input-wrap" class="avlr-row">
@@ -545,6 +552,9 @@ function _liveRoomHTML(roomId) {
           <button id="avlr-like" class="avlr-btn avlr-like" aria-label="Like this live">❤️ <span id="avlr-likes">0</span></button>
         </div>
       </div>
+
+      <div id="avlr-guest-panel" class="avlr-panel" role="dialog" aria-label="Guests" style="display:none"></div>
+      <div id="avlr-sources" class="avlr-sources" aria-hidden="true"></div>
 
       <div id="avlr-ended-overlay" class="avlr-ended">
         <div style="font-size:2.5rem;margin-bottom:12px">📡</div>
@@ -566,6 +576,8 @@ function _avlRoomLayout() {
   // filling would cut most of the picture off, so show all of it.
   function fit() {
     if (!vid.videoWidth) return;
+    // With guest boxes, never cut the outer boxes off.
+    if (room.classList.contains('avlr-boxes')) { vid.classList.remove('avlr-fill'); return; }
     const sameWay = (vid.videoWidth > vid.videoHeight) === (window.innerWidth > window.innerHeight);
     vid.classList.toggle('avlr-fill', sameWay);
   }
@@ -588,11 +600,16 @@ function _avlRoomLayout() {
       ? document.exitFullscreen()
       : document.documentElement.requestFullscreen()).catch(() => {});
   }
-  return function stop() {
+  function setBoxes(on) {
+    room.classList.toggle('avlr-boxes', on);
+    fit();
+  }
+  function stop() {
     vv?.removeEventListener('resize', resize);
     vv?.removeEventListener('scroll', resize);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  };
+  }
+  return { stop, setBoxes };
 }
 
 async function _liveRoomInit(container, roomId) {
@@ -679,7 +696,7 @@ async function _liveRoomInit(container, roomId) {
   function _enableTapToLike() {
     document.getElementById('avlr-room').addEventListener('click', e => {
       const likeBtn = e.target.closest('#avlr-like');
-      if (_streamEnded || (!likeBtn && e.target.closest('button, input, a, .avlr-ended'))) return;
+      if (_streamEnded || (!likeBtn && e.target.closest('button, input, a, .avlr-ended, .avlr-panel'))) return;
       if (!user) { Modal.open('auth-modal'); return; }
       if (likeBtn) _heartsFromButton(1); else _floatHeart(e.clientX, e.clientY);
       _showLikes(_likes + 1);
@@ -700,8 +717,225 @@ async function _liveRoomInit(container, roomId) {
     if (_left || _streamEnded) stop(); else _stopVideo = stop;
   }
 
+  // ── Guest boxes: host side ─────────────────────────────────────────
+  let _mixer      = null;       // exists only while there are guests
+  const _requests = new Map();  // uid → name, waiting for the host's answer
+  let _saveGuests = null;       // writes the guest count, so viewers can lay out the boxes
+
+  /** What to send to one person: the plain camera, or the boxes when there are guests. */
+  function _tracksFor(uid) {
+    return {
+      video: _mixer ? _mixer.videoTrack : _localStream?.getVideoTracks()[0] || null,
+      audio: _mixer ? _mixer.audioTrackFor(uid) : _localStream?.getAudioTracks()[0] || null,
+    };
+  }
+
+  function _guestsChanged() {
+    const count = _mixer ? _mixer.names().length : 0;
+    if (_mixer && !count) { _mixer.stop(); _mixer = null; }
+    _broadcast.refreshTracks();
+    document.getElementById('avlr-video').srcObject =
+      _mixer ? new MediaStream([_mixer.videoTrack]) : _localStream;
+    _layout.setBoxes(count > 0);
+    _saveGuests(count);
+    _drawGuestPanel();
+  }
+
+  function _acceptGuest(uid) {
+    const name = _requests.get(uid);
+    if (!name || !_localStream) return;
+    if (_mixer && _mixer.names().length + 1 >= AVL_MAX_BOXES) { Toast.error('All boxes are full.'); return; }
+    _requests.delete(uid);
+    _mixer ??= _avlCreateMixer({
+      hostStream: _localStream,
+      hostName:   user.profile?.displayName || user.username || 'Host',
+      holder:     document.getElementById('avlr-sources'),
+    });
+    _mixer.add(uid, name, _broadcast.streamFrom(uid));
+    _broadcast.sendGuest(uid, { type: 'accept' });
+    _guestsChanged();
+  }
+
+  function _dropGuest(uid) {
+    if (_requests.delete(uid)) _drawGuestPanel();
+    if (_mixer?.has(uid)) { _mixer.remove(uid); _guestsChanged(); }
+  }
+
+  function _onGuestMessage(uid, msg) {
+    if (msg.type === 'request') {
+      if (_mixer?.has(uid)) _dropGuest(uid);
+      const isNew = !_requests.has(uid);
+      _requests.set(uid, String(msg.name || 'Guest').slice(0, 30));
+      if (isNew) Toast.info(`${_requests.get(uid)} wants to join. Tap 👥 Guests.`);
+      _drawGuestPanel();
+    } else if (msg.type === 'live') {
+      // Sent whenever a guest (re)connects or switches camera or mic.
+      if (!_mixer?.has(uid)) { _broadcast.sendGuest(uid, { type: 'remove' }); return; }
+      if (msg.connected) { _mixer.setStream(uid, _broadcast.streamFrom(uid)); _broadcast.refreshTracks(); }
+      _mixer.setMedia(uid, msg);
+    } else if (msg.type === 'leave') {
+      _dropGuest(uid);
+    }
+  }
+
+  function _drawGuestPanel() {
+    const btn   = document.getElementById('avlr-btn-guests');
+    const panel = document.getElementById('avlr-guest-panel');
+    if (!btn || !panel) return;
+    const guests = _mixer ? _mixer.names() : [];
+    btn.textContent = _requests.size ? `👥 ${_requests.size} waiting` : '👥 Guests';
+    btn.classList.toggle('avlr-attention', _requests.size > 0);
+
+    const heading = document.createElement('strong');
+    heading.textContent = `Guests (${guests.length} of ${AVL_MAX_BOXES - 1})`;
+    const rows = [heading];
+    const addRow = (name, actions) => {
+      const row = document.createElement('div');
+      row.className = 'avlr-row';
+      const label = document.createElement('span');
+      label.className = 'avlr-title';
+      label.textContent = name;
+      row.append(label, ...actions.map(([text, run]) => {
+        const b = document.createElement('button');
+        b.className = 'avlr-btn';
+        b.textContent = text;
+        b.setAttribute('aria-label', `${text} ${name}`);
+        b.onclick = run;
+        return b;
+      }));
+      rows.push(row);
+    };
+    _requests.forEach((name, uid) => addRow(`${name} wants to join`, [
+      ['Accept', () => _acceptGuest(uid)],
+      ['Decline', () => { _broadcast.sendGuest(uid, { type: 'decline' }); _dropGuest(uid); }],
+    ]));
+    guests.forEach(({ uid, name }) => addRow(name, [
+      ['Remove', () => { _broadcast.sendGuest(uid, { type: 'remove' }); _dropGuest(uid); }],
+    ]));
+    if (rows.length === 1) {
+      const empty = document.createElement('p');
+      empty.textContent = 'No guests yet. Viewers can ask to join with the 🙋 Join live button.';
+      rows.push(empty);
+    }
+    panel.replaceChildren(...rows);
+  }
+
+  AVLRoom.toggleGuestPanel = function () {
+    const panel = document.getElementById('avlr-guest-panel');
+    _drawGuestPanel();
+    panel.style.display = panel.style.display === 'none' ? '' : 'none';
+  };
+
+  // ── Guest boxes: viewer side ───────────────────────────────────────
+  let _guestState   = 'none';   // 'none' → 'asked' → 'live'
+  let _guestStream  = null;     // this viewer's own camera and mic while a guest
+  let _guestChannel = null;
+  let _watch        = null;     // the running connection to the host
+
+  function _tellHost(msg) {
+    if (_guestChannel?.readyState === 'open') _guestChannel.send(JSON.stringify(msg));
+  }
+  function _tellHostMedia(connected) {
+    _tellHost({
+      type: 'live', connected,
+      cam: _guestStream.getVideoTracks()[0]?.enabled, mic: _guestStream.getAudioTracks()[0]?.enabled,
+    });
+  }
+  function _askToJoin() {
+    _tellHost({ type: 'request', name: user.profile?.displayName || user.username });
+  }
+
+  function _drawGuestButtons() {
+    const join = document.getElementById('avlr-join');
+    if (!join) return;
+    join.textContent = { none: '🙋 Join live', asked: '✋ Cancel request', live: '🚪 Leave box' }[_guestState];
+    for (const [id, icon, track] of [
+      ['avlr-guest-cam', '📷', _guestStream?.getVideoTracks()[0]],
+      ['avlr-guest-mic', '🎤', _guestStream?.getAudioTracks()[0]],
+    ]) {
+      const btn = document.getElementById(id);
+      btn.style.display = track ? '' : 'none';
+      btn.textContent   = `${icon} ${track?.enabled ? 'ON' : 'OFF'}`;
+    }
+  }
+
+  function _stopBeingGuest() {
+    _guestState = 'none';
+    if (_guestStream) {
+      _guestStream.getTracks().forEach(t => t.stop());
+      _guestStream = null;
+      _watch?.sendCamera();
+    }
+    _drawGuestButtons();
+  }
+
+  async function _becomeGuest() {
+    if (_guestState !== 'asked') { _tellHost({ type: 'leave' }); return; } // cancelled meanwhile
+    _guestState = 'live';
+    _drawGuestButtons();
+    let stream;
+    try {
+      // Boxes are small, so a small picture is enough and keeps the host's phone cool.
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 640 }, frameRate: { max: 20 } },
+        audio: true,
+      });
+    } catch (err) {
+      console.warn('[AVL] Guest camera unavailable:', err.name);
+      Toast.error('Allow camera and microphone access to join the live.');
+      _tellHost({ type: 'leave' });
+      _stopBeingGuest();
+      return;
+    }
+    if (_left || _streamEnded || _guestState !== 'live') { stream.getTracks().forEach(t => t.stop()); return; }
+    _guestStream = stream;
+    _watch.sendCamera();
+    _tellHostMedia(false);
+    _drawGuestButtons();
+    Toast.success('You are in the live! Everyone can see and hear you.');
+  }
+
+  function _useGuestChannel(channel) {
+    _guestChannel = channel;
+    channel.onopen = () => {
+      if (_guestStream) _tellHostMedia(true);                // back after a dropped connection
+      else if (_guestState === 'asked') _askToJoin();
+      else _tellHost({ type: 'leave' });                     // page reloaded: free any old box
+    };
+    channel.onmessage = ({ data }) => {
+      const { type } = JSON.parse(data);
+      if (type === 'accept') _becomeGuest();
+      if (type === 'decline' && _guestState === 'asked') { Toast.info('The host declined your request.'); _stopBeingGuest(); }
+      if (type === 'remove' && _guestState === 'live')   { Toast.info('You are no longer in a box.'); _stopBeingGuest(); }
+    };
+  }
+
+  AVLRoom.join = function () {
+    if (!user) { Modal.open('auth-modal'); return; }
+    if (_guestState === 'none') {
+      if (_guestChannel?.readyState !== 'open') { Toast.info('Wait until the live video is connected.'); return; }
+      _guestState = 'asked';
+      _askToJoin();
+      _drawGuestButtons();
+      Toast.info('Request sent. Your camera and mic turn on when the host accepts.');
+    } else {
+      _tellHost({ type: 'leave' });
+      _stopBeingGuest();
+    }
+  };
+
+  AVLRoom.toggleGuestMedia = function (kind) {
+    const track = _guestStream?.getTracks().find(t => t.kind === kind);
+    if (!track) return;
+    track.enabled = !track.enabled;
+    _tellHostMedia(false);
+    _drawGuestButtons();
+  };
+
   function _stopMedia() {
     _flushLikes();
+    _stopBeingGuest();
+    if (_mixer) { _mixer.stop(); _mixer = null; }
     if (_stopVideo) { _stopVideo(); _stopVideo = null; }
     if (_localStream) { _localStream.getTracks().forEach(t => t.stop()); _localStream = null; }
   }
@@ -725,7 +959,7 @@ async function _liveRoomInit(container, roomId) {
     }
   }
 
-  const _stopLayout = _avlRoomLayout();
+  const _layout = _avlRoomLayout();
 
   // ── Helper: show the "Stream Ended" overlay exactly once ───────────
   function _showEndedOverlay() {
@@ -751,7 +985,7 @@ async function _liveRoomInit(container, roomId) {
 
     if (!roomDoc.exists()) {
       _showEndedOverlay();
-      _stopLayout();
+      _layout.stop();
       return null;
     }
 
@@ -761,7 +995,7 @@ async function _liveRoomInit(container, roomId) {
     // Do NOT act on a 'live' room that just has a pending serverTimestamp.
     if (roomData.status === 'ended') {
       _showEndedOverlay();
-      _stopLayout();
+      _layout.stop();
       return null;
     }
 
@@ -781,7 +1015,13 @@ async function _liveRoomInit(container, roomId) {
         updateDoc(doc(fs, 'liveRooms', roomId), { likeCount })
           .catch(err => console.warn('[AVL] Like count update failed:', err.message));
       };
+      _saveGuests = guestCount => {
+        updateDoc(doc(fs, 'liveRooms', roomId), { guestCount })
+          .catch(err => console.warn('[AVL] Guest count update failed:', err.message));
+      };
+      if (roomData.guestCount) _saveGuests(0); // guests ask again after the host reloads
     } else {
+      document.getElementById('avlr-guest-controls').style.display = '';
       _enableTapToLike();
     }
 
@@ -810,8 +1050,11 @@ async function _liveRoomInit(container, roomId) {
     // Not awaited, so chat and room status never wait for the video.
     const hostUid = roomData.ownerUid || roomData.hostId;
     if (!_isHost) {
-      _avlWatchHost({ roomId, hostUid, onStream: _playRemote, onStatus: _setVideoStatus, onLikeChannel: _useLikeChannel })
-        .then(_holdVideo)
+      _avlWatchHost({
+        roomId, hostUid, onStream: _playRemote, onStatus: _setVideoStatus,
+        onLikeChannel: _useLikeChannel, onGuestChannel: _useGuestChannel, camera: () => _guestStream,
+      })
+        .then(watch => { _watch = watch; _holdVideo(watch.stop); })
         .catch(err => {
           console.error('[AVL] Live video unavailable:', err);
           _setVideoStatus('Live video is unavailable. Please reload the page.');
@@ -826,7 +1069,10 @@ async function _liveRoomInit(container, roomId) {
         updateDoc(doc(fs, 'liveRooms', roomId), { viewerCount })
           .catch(err => console.warn('[AVL] Viewer count update failed:', err.message));
       };
-      _avlHostBroadcast({ roomId, hostUid, stream: _localStream, onError, onViewerCount, onLikes: _receiveLikes })
+      _avlHostBroadcast({
+        roomId, hostUid, tracksFor: _tracksFor, onError, onViewerCount, onLikes: _receiveLikes,
+        onGuestMessage: _onGuestMessage, onViewerGone: _dropGuest,
+      })
         .then(broadcast => { _broadcast = broadcast; _holdVideo(broadcast.stop); })
         .catch(onError);
     } else {
@@ -856,6 +1102,8 @@ async function _liveRoomInit(container, roomId) {
       // Update viewer count display
       const el = document.getElementById('avlr-viewers');
       if (el) el.textContent = `${d.viewerCount || 0} watching`;
+
+      if (!_isHost) _layout.setBoxes((d.guestCount || 0) > 0);
 
       // The host's own total is always ahead of the saved one. A viewer's
       // screen already includes their own taps, so only catch up, never back.
@@ -906,14 +1154,14 @@ async function _liveRoomInit(container, roomId) {
     // The setup page may have handed over a stream with camera or mic switched off.
     let _camOn = _localStream?.getVideoTracks()[0]?.enabled ?? true;
     let _micOn = _localStream?.getAudioTracks()[0]?.enabled ?? true;
-    document.getElementById('avlr-btn-cam').textContent = `📷 Cam: ${_camOn ? 'ON' : 'OFF'}`;
-    document.getElementById('avlr-btn-mic').textContent = `🎤 Mic: ${_micOn ? 'ON' : 'OFF'}`;
+    document.getElementById('avlr-btn-cam').textContent = `📷 ${_camOn ? 'ON' : 'OFF'}`;
+    document.getElementById('avlr-btn-mic').textContent = `🎤 ${_micOn ? 'ON' : 'OFF'}`;
     // Note: _channelHeartbeatTimer and _channelStreamId are declared at function scope above
 
     AVLRoom.toggleCam = function () {
       _camOn = !_camOn;
       const btn = document.getElementById('avlr-btn-cam');
-      if (btn) btn.textContent = `📷 Cam: ${_camOn ? 'ON' : 'OFF'}`;
+      if (btn) btn.textContent = `📷 ${_camOn ? 'ON' : 'OFF'}`;
       if (_localStream) _localStream.getVideoTracks().forEach(t => { t.enabled = _camOn; });
     };
 
@@ -952,8 +1200,12 @@ async function _liveRoomInit(container, roomId) {
         track.enabled = _camOn;
         _localStream.removeTrack(oldTrack);
         _localStream.addTrack(track);
-        document.getElementById('avlr-video').srcObject = _localStream;
-        await _broadcast?.replaceVideo(track);
+        if (_mixer) {
+          _mixer.setHostStream(_localStream);
+        } else {
+          document.getElementById('avlr-video').srcObject = _localStream;
+          _broadcast?.refreshTracks();
+        }
       } catch (err) {
         console.error('[AVL] Camera lost while switching:', err);
         _setVideoStatus('Your camera stopped. Please reload the page to turn it back on.');
@@ -965,7 +1217,7 @@ async function _liveRoomInit(container, roomId) {
     AVLRoom.toggleMic = function () {
       _micOn = !_micOn;
       const btn = document.getElementById('avlr-btn-mic');
-      if (btn) btn.textContent = `🎤 Mic: ${_micOn ? 'ON' : 'OFF'}`;
+      if (btn) btn.textContent = `🎤 ${_micOn ? 'ON' : 'OFF'}`;
       if (_localStream) _localStream.getAudioTracks().forEach(t => { t.enabled = _micOn; });
     };
 
@@ -1041,7 +1293,7 @@ async function _liveRoomInit(container, roomId) {
   // ── Cleanup — runs when the SPA navigates away from this page ──────
   return async function cleanup() {
     _left = true;
-    _stopLayout();
+    _layout.stop();
     // Unsubscribe Firestore listeners
     if (typeof _unsubRoom  === 'function') _unsubRoom();
     if (typeof _unsubChat  === 'function') _unsubChat();
@@ -1104,13 +1356,15 @@ function _avlIceSink(pc, sid) {
   return { update(candidates) { latest = candidates; flush(); }, flush };
 }
 
-/** HOST: answer every viewer that asks for this room. Returns { stop, replaceVideo }. */
-async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCount, onLikes }) {
+/** HOST: answer every viewer that asks for this room. Returns { stop, refreshTracks, streamFrom, sendGuest }. */
+async function _avlHostBroadcast({
+  roomId, hostUid, tracksFor, onError, onViewerCount, onLikes, onGuestMessage, onViewerGone,
+}) {
   const { db, sdk, uid } = await _avlSignaling();
   if (uid !== hostUid) throw new Error('Signed-in account does not own this room');
   const { ref, set, push, remove, onValue } = sdk;
   const base  = `liveSignaling/${hostUid}/viewers`;
-  const peers = new Map(); // viewerUid → { sid, pc, ice, timer }
+  const peers = new Map(); // viewerUid → { sid, pc, ice, timer, guest }
   let stopped = false, lastCount = null;
 
   // Only peers actually receiving video count as watching.
@@ -1125,23 +1379,40 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCou
     remove(ref(db, `${base}/${viewerUid}/hostIce`)).catch(() => {});
   }
 
+  function sendTracks(viewerUid, pc) {
+    const tracks = tracksFor(viewerUid);
+    return Promise.all(pc.getTransceivers().map(t =>
+      t.sender.replaceTrack(tracks[t.receiver.track.kind])
+        .catch(err => console.warn('[AVL] Could not update a viewer:', err.message))));
+  }
+
   async function answer(viewerUid, offer) {
     const old = peers.get(viewerUid);
     if (old) { clearTimeout(old.timer); old.pc.close(); }
 
     const pc   = new RTCPeerConnection(_AVL_RTC_CONFIG);
-    const peer = { sid: offer.sid, pc, ice: _avlIceSink(pc, offer.sid), timer: null };
+    const peer = { sid: offer.sid, pc, ice: _avlIceSink(pc, offer.sid), timer: null, guest: null };
     peers.set(viewerUid, peer);
     clearNode(viewerUid);
     reportCount();
 
-    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    function giveUp() {
+      pc.close();
+      if (peers.get(viewerUid) === peer) onViewerGone(viewerUid);
+    }
     pc.onicecandidate = e => {
       if (!e.candidate || stopped) return;
       push(ref(db, `${base}/${viewerUid}/hostIce`), { sid: peer.sid, c: JSON.stringify(e.candidate) })
         .catch(err => console.warn('[AVL] Host ICE write failed:', err.message));
     };
     pc.ondatachannel = ({ channel }) => {
+      if (channel.label === 'guest') {
+        peer.guest = channel;
+        channel.onmessage = ({ data }) => {
+          if (!stopped && peers.get(viewerUid) === peer) onGuestMessage(viewerUid, JSON.parse(data));
+        };
+        return;
+      }
       channel.onmessage = ({ data }) => {
         const count = Math.min(parseInt(data, 10) || 0, 100); // cap what one message can add
         if (count > 0 && !stopped) onLikes(count);
@@ -1151,13 +1422,16 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCou
       clearTimeout(peer.timer);
       // The entry stays in `peers` so the same offer is not answered twice;
       // the viewer comes back with a new sid.
-      if (pc.connectionState === 'failed') pc.close();
-      if (pc.connectionState === 'disconnected') peer.timer = setTimeout(() => pc.close(), 15000);
+      if (pc.connectionState === 'failed') giveUp();
+      if (pc.connectionState === 'disconnected') peer.timer = setTimeout(giveUp, 15000);
       reportCount();
     };
 
     try {
       await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+      // Two-way from the start: a viewer can become a guest without reconnecting.
+      pc.getTransceivers().forEach(t => { t.direction = 'sendrecv'; });
+      await sendTracks(viewerUid, pc);
       await pc.setLocalDescription(await pc.createAnswer());
       if (stopped || peers.get(viewerUid) !== peer) return;
       await set(ref(db, `${base}/${viewerUid}/answer`), { sid: peer.sid, sdp: pc.localDescription.sdp });
@@ -1179,13 +1453,19 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCou
     }
   }, onError);
 
-  // Swap the camera for everyone watching, without reconnecting them.
-  function replaceVideo(track) {
-    return Promise.all([...peers.values()].map(({ pc }) => {
-      const sender = pc.getSenders().find(s => s.track?.kind === 'video');
-      return sender?.replaceTrack(track)
-        .catch(err => console.warn('[AVL] Could not switch camera for a viewer:', err.message));
-    }));
+  /** Update what everyone receives, without reconnecting anyone. */
+  function refreshTracks() {
+    peers.forEach(({ pc }, viewerUid) => {
+      if (pc.signalingState !== 'closed') sendTracks(viewerUid, pc);
+    });
+  }
+  /** The camera and mic a viewer sends us; silent and blank until they are a guest. */
+  function streamFrom(viewerUid) {
+    return new MediaStream(peers.get(viewerUid).pc.getTransceivers().map(t => t.receiver.track));
+  }
+  function sendGuest(viewerUid, msg) {
+    const channel = peers.get(viewerUid)?.guest;
+    if (channel?.readyState === 'open') channel.send(JSON.stringify(msg));
   }
 
   function stop() {
@@ -1201,18 +1481,18 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCou
     reportCount();
   }
 
-  return { stop, replaceVideo };
+  return { stop, refreshTracks, streamFrom, sendGuest };
 }
 
-/** VIEWER: connect to the host, reconnecting until stopped. Returns a stop function. */
-async function _avlWatchHost({ roomId, hostUid, onStream, onStatus, onLikeChannel }) {
+/** VIEWER: connect to the host, reconnecting until stopped. Returns { stop, sendCamera }. */
+async function _avlWatchHost({ roomId, hostUid, onStream, onStatus, onLikeChannel, onGuestChannel, camera }) {
   const { db, sdk, uid } = await _avlSignaling();
-  if (!uid) { onStatus('Sign in to watch this stream.'); return () => {}; }
+  if (!uid) { onStatus('Sign in to watch this stream.'); return { stop() {}, sendCamera() {} }; }
   const { ref, set, push, remove, onValue, onDisconnect } = sdk;
   const base        = `liveSignaling/${hostUid}/viewers/${uid}`;
   const offerRef    = ref(db, `${base}/offer`);
   const iceRef      = ref(db, `${base}/viewerIce`);
-  let stopped = false, attempt = 0, retryTimer = null, closeCurrent = () => {};
+  let stopped = false, attempt = 0, retryTimer = null, closeCurrent = () => {}, current = null;
 
   function retry(message, delay) {
     if (stopped) return;
@@ -1235,9 +1515,13 @@ async function _avlWatchHost({ roomId, hostUid, onStream, onStatus, onLikeChanne
     let answered = false, closed = false, step = 'offer';
     closeCurrent = () => { closed = true; subs.forEach(u => u()); pc.close(); };
 
-    pc.addTransceiver('video', { direction: 'recvonly' });
-    pc.addTransceiver('audio', { direction: 'recvonly' });
+    // Two-way, but nothing is sent unless this viewer is a guest.
+    pc.addTransceiver('video', { direction: 'sendrecv', sendEncodings: [{ maxBitrate: 400000 }] });
+    pc.addTransceiver('audio', { direction: 'sendrecv' });
+    current = pc;
+    sendCamera();
     onLikeChannel(pc.createDataChannel('likes'));
+    onGuestChannel(pc.createDataChannel('guest'));
     pc.ontrack = e => { media.addTrack(e.track); };
     pc.onconnectionstatechange = () => {
       if (closed) return;
@@ -1303,17 +1587,29 @@ async function _avlWatchHost({ roomId, hostUid, onStream, onStatus, onLikeChanne
     }
   }
 
+  /** Send this viewer's camera and mic to the host, or nothing if there is none. */
+  function sendCamera() {
+    if (!current || current.signalingState === 'closed') return;
+    current.getTransceivers().forEach(t => {
+      const kind = t.receiver.track.kind;
+      t.sender.replaceTrack(camera()?.getTracks().find(c => c.kind === kind) || null)
+        .catch(err => console.warn('[AVL] Could not send camera:', err.message));
+    });
+  }
+
   onStatus('Connecting to live video…');
   connect();
 
-  return function stop() {
+  function stop() {
     if (stopped) return;
     stopped = true;
     clearTimeout(retryTimer);
     closeCurrent();
     remove(offerRef).catch(() => {});
     remove(iceRef).catch(() => {});
-  };
+  }
+
+  return { stop, sendCamera };
 }
 
 /* ══════════════════════════════════════════════════════════════════════

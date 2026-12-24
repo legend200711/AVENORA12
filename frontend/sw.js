@@ -1,5 +1,5 @@
 /**
- * AVENORA — Service Worker v66
+ * AVENORA — Service Worker v67
  *
  * Live video: viewers now receive the host's stream (WebRTC)
  * Deployment-aware: detects GitHub Pages vs Firebase Hosting automatically.
@@ -48,8 +48,8 @@ _messaging.onBackgroundMessage((payload) => {
 
 // ── Cache identity ───────────────────────────────────────────────────────────
 // SW_VERSION is embedded at build time so the diagnostic panel can read it.
-const SW_VERSION  = 'v66';
-const CACHE_NAME  = 'avenora-cache-v66';
+const SW_VERSION  = 'v67';
+const CACHE_NAME  = 'avenora-cache-v67';
 
 // Prefixes of ALL old caches that must be wiped on activate.
 // Covers every previous Avenora and Shadow Nexus name that may be installed
@@ -121,6 +121,7 @@ const OLD_CACHE_PREFIXES = [
   'avenora-cache-v63', // v63 — evict: third-party video relays removed
   'avenora-cache-v64', // v64 — evict: full-screen live room, tap to like
   'avenora-cache-v65', // v65 — evict: flip camera during a live
+  'avenora-cache-v66', // v66 — evict: guest boxes
   'legend-cache',     // old legend-universe names
   'shadow-nexus',     // old Shadow Nexus caches
   'snx-cache',
@@ -181,6 +182,7 @@ const STATIC_ASSETS = [
   `${BASE}/src/pages/auth.js`,
   `${BASE}/src/pages/social.js`,
   `${BASE}/src/pages/video.js`,
+  `${BASE}/src/pages/liveBoxes.js`,
   `${BASE}/src/pages/live.js`,
   `${BASE}/src/pages/moments.js`,
   `${BASE}/src/pages/rooms.js`,
