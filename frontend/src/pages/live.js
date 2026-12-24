@@ -899,10 +899,45 @@ async function _liveRoomInit(container, roomId) {
    attempt (or an earlier stream by the same host) are ignored.
    ══════════════════════════════════════════════════════════════════════ */
 
-function _avlRtcConfig() {
-  // Set LU_CONFIG.iceServers to use a dedicated TURN provider.
-  const custom = window.LU_CONFIG && window.LU_CONFIG.iceServers;
-  if (Array.isArray(custom) && custom.length) return { iceServers: custom };
+/**
+ * ICE servers for a new connection. Phone networks often block direct
+ * connections, so video then travels through a TURN relay. Credentials come
+ * from the turn-credentials Edge Function and are reused for an hour.
+ */
+const _avlTurn = { servers: null, fetchedAt: 0, pending: null, problem: '' };
+
+async function _avlFetchTurn() {
+  const { url, anonKey } = window.AvenoraStorage.project;
+  const auth  = await window.AvenoraFirebase.getFirebaseAuth();
+  const token = await auth.currentUser.getIdToken();
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 5000); // never hold the video up for long
+  try {
+    const res = await fetch(`${url}/functions/v1/turn-credentials`, {
+      method: 'POST',
+      headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}`, 'x-firebase-token': token },
+      signal: abort.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.iceServers?.length) throw new Error(data.message || `HTTP ${res.status}`);
+    return data.iceServers;
+  } finally { clearTimeout(timer); }
+}
+
+async function _avlRtcConfig() {
+  if (!_avlTurn.servers || Date.now() - _avlTurn.fetchedAt > 3600000) {
+    _avlTurn.pending ??= _avlFetchTurn()
+      .then(servers => Object.assign(_avlTurn, { servers, fetchedAt: Date.now(), problem: '' }))
+      .catch(err => {
+        Object.assign(_avlTurn, { servers: null, problem: err.message });
+        console.warn('[AVL] TURN relay unavailable:', err.message);
+      })
+      .finally(() => { _avlTurn.pending = null; });
+    await _avlTurn.pending;
+  }
+  if (_avlTurn.servers) return { iceServers: _avlTurn.servers };
+
+  // Best effort without our relay: direct connections and a public relay.
   const turn = { username: 'openrelayproject', credential: 'openrelayproject' };
   return {
     iceServers: [
@@ -946,6 +981,7 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCou
   const base  = `liveSignaling/${hostUid}/viewers`;
   const peers = new Map(); // viewerUid → { sid, pc, ice, timer }
   let stopped = false, lastCount = null;
+  let rtcConfig = await _avlRtcConfig();
 
   // Only peers actually receiving video count as watching.
   function reportCount() {
@@ -963,7 +999,8 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCou
     const old = peers.get(viewerUid);
     if (old) { clearTimeout(old.timer); old.pc.close(); }
 
-    const pc   = new RTCPeerConnection(_avlRtcConfig());
+    const pc   = new RTCPeerConnection(rtcConfig);
+    _avlRtcConfig().then(fresh => { rtcConfig = fresh; }); // renews hourly, for the next viewer
     const peer = { sid: offer.sid, pc, ice: _avlIceSink(pc, offer.sid), timer: null };
     peers.set(viewerUid, peer);
     clearNode(viewerUid);
@@ -1044,12 +1081,16 @@ async function _avlWatchHost({ roomId, hostUid, onStream, onStatus }) {
     closeCurrent();
     attempt++;
 
+    const rtcConfig = await _avlRtcConfig();
+    if (stopped) return;
+
     const sid   = push(offerRef).key; // unique id, nothing is written
-    const pc    = new RTCPeerConnection(_avlRtcConfig());
+    const pc    = new RTCPeerConnection(rtcConfig);
     const ice   = _avlIceSink(pc, sid);
     const media = new MediaStream();
     const subs  = [];
     let answered = false, closed = false, step = 'offer';
+    const unreachable = `Could not reach the host — retrying… (relay: ${_avlTurn.problem || 'on'})`;
     closeCurrent = () => { closed = true; subs.forEach(u => u()); pc.close(); };
 
     pc.addTransceiver('video', { direction: 'recvonly' });
@@ -1066,7 +1107,7 @@ async function _avlWatchHost({ roomId, hostUid, onStream, onStatus }) {
       } else if (state === 'disconnected') {
         retry('Connection lost — reconnecting…', 5000);
       } else if (state === 'failed') {
-        retry('Could not reach the host — retrying…', Math.min(2000 * attempt, 15000));
+        retry(unreachable, Math.min(2000 * attempt, 15000));
       }
     };
 
@@ -1106,7 +1147,7 @@ async function _avlWatchHost({ roomId, hostUid, onStream, onStatus }) {
       // Never connected: ask again with a fresh offer.
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => {
-        retry(answered ? 'Could not reach the host — retrying…' : 'Waiting for the host’s video…', 0);
+        retry(answered ? unreachable : 'Waiting for the host’s video…', 0);
       }, 15000);
     } catch (err) { fail(err); }
 
