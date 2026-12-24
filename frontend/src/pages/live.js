@@ -354,6 +354,7 @@ async function _liveHubInit(container) {
         status:      'live',
         viewerCount: 0,
         likeCount:   0,
+        blockedUids: [..._avlSavedBlocks(diag.uid).keys()],
         createdAt:   serverTimestamp(),
         startedAt:   serverTimestamp(),
       };
@@ -527,7 +528,7 @@ function _liveRoomHTML(roomId) {
         <button class="avlr-btn" onclick="navigateTo('live')" aria-label="Back to Live Hub">←</button>
         <span id="avlr-live-badge" class="avlr-badge">LIVE</span>
         <span id="avlr-title" class="avlr-title">Loading…</span>
-        <span id="avlr-viewers" class="avlr-viewers"></span>
+        <button id="avlr-viewers" class="avlr-viewers" onclick="AVLRoom.toggleViewerPanel()" disabled></button>
         <button id="avlr-fullscreen" class="avlr-btn" aria-label="Toggle full screen" style="display:none">⛶</button>
       </div>
 
@@ -558,6 +559,7 @@ function _liveRoomHTML(roomId) {
       </div>
 
       <div id="avlr-guest-panel" class="avlr-panel" role="dialog" aria-label="Guests" style="display:none"></div>
+      <div id="avlr-viewer-panel" class="avlr-panel" role="dialog" aria-label="Who is watching" style="display:none"></div>
       <div id="avlr-sources" class="avlr-sources" aria-hidden="true"></div>
 
       <div id="avlr-ended-overlay" class="avlr-ended">
@@ -614,6 +616,13 @@ function _avlRoomLayout() {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
   return { stop, setBoxes };
+}
+
+/** People this host has blocked, kept on the host's device: uid → name. */
+const _avlBlockedKey = uid => `avl-blocked-${uid}`;
+function _avlSavedBlocks(uid) {
+  try { return new Map(JSON.parse(localStorage.getItem(_avlBlockedKey(uid)) || '[]')); }
+  catch { return new Map(); } // storage off
 }
 
 async function _liveRoomInit(container, roomId) {
@@ -729,11 +738,10 @@ async function _liveRoomInit(container, roomId) {
   let _blocked      = new Map();  // uid → name (names are known to the host only)
   let _saveBlocked  = null;       // host: writes the list to the room
   let _drawChat     = () => {};
-  const _blockedKey = `avl-blocked-${myUid}`;
   const _isBlocked  = uid => _blocked.has(uid);
 
   function _blockedChanged() {
-    try { localStorage.setItem(_blockedKey, JSON.stringify([..._blocked])); } catch { /* storage off */ }
+    try { localStorage.setItem(_avlBlockedKey(myUid), JSON.stringify([..._blocked])); } catch { /* storage off */ }
     _saveBlocked([..._blocked.keys()]);
     _drawChat();
     _drawGuestPanel();
@@ -799,7 +807,10 @@ async function _liveRoomInit(container, roomId) {
   }
 
   function _onGuestMessage(uid, msg) {
-    if (msg.type === 'request') {
+    if (msg.type === 'hello') {
+      _viewerNames.set(uid, String(msg.name || 'Viewer').slice(0, 30));
+      _drawViewerPanel();
+    } else if (msg.type === 'request') {
       if (_mixer?.has(uid)) _dropGuest(uid);
       const isNew = !_requests.has(uid);
       _requests.set(uid, String(msg.name || 'Guest').slice(0, 30));
@@ -815,7 +826,57 @@ async function _liveRoomInit(container, roomId) {
     }
   }
 
+  function _panelRow(name, actions) {
+    const row = document.createElement('div');
+    row.className = 'avlr-row';
+    const label = document.createElement('span');
+    label.className = 'avlr-title';
+    label.textContent = name;
+    row.append(label, ...actions.map(([text, run]) => {
+      const b = document.createElement('button');
+      b.className = 'avlr-btn';
+      b.textContent = text;
+      b.setAttribute('aria-label', `${text} ${name}`);
+      b.onclick = run;
+      return b;
+    }));
+    return row;
+  }
+
+  // ── Who is watching (host only) ────────────────────────────────────
+  const _viewerNames = new Map(); // uid → name, as sent by each viewer's app
+
+  function _drawViewerPanel() {
+    const panel = document.getElementById('avlr-viewer-panel');
+    if (!panel || panel.style.display === 'none') return;
+    const uids    = _broadcast ? _broadcast.viewers() : [];
+    const heading = document.createElement('strong');
+    heading.textContent = `Watching now (${uids.length})`;
+    const people = uids
+      .map(uid => ({ uid, name: _viewerNames.get(uid) || 'Viewer' }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    panel.replaceChildren(heading, ...people.map(({ uid, name }) =>
+      _panelRow(_mixer?.has(uid) ? `${name} (guest)` : name, [['Block', () => _block(uid, name)]])));
+    if (!people.length) {
+      const empty = document.createElement('p');
+      empty.textContent = 'No one is watching yet.';
+      panel.append(empty);
+    }
+  }
+
+  // The two panels share the same spot, so only one is open at a time.
+  function _togglePanel(id, otherId) {
+    const panel = document.getElementById(id);
+    panel.style.display = panel.style.display === 'none' ? '' : 'none';
+    document.getElementById(otherId).style.display = 'none';
+  }
+  AVLRoom.toggleViewerPanel = function () {
+    _togglePanel('avlr-viewer-panel', 'avlr-guest-panel');
+    _drawViewerPanel();
+  };
+
   function _drawGuestPanel() {
+    _drawViewerPanel(); // shows who is a guest
     const btn   = document.getElementById('avlr-btn-guests');
     const panel = document.getElementById('avlr-guest-panel');
     if (!btn || !panel) return;
@@ -826,22 +887,7 @@ async function _liveRoomInit(container, roomId) {
     const heading = document.createElement('strong');
     heading.textContent = `Guests (${guests.length} of ${AVL_MAX_BOXES - 1})`;
     const rows = [heading];
-    const addRow = (name, actions) => {
-      const row = document.createElement('div');
-      row.className = 'avlr-row';
-      const label = document.createElement('span');
-      label.className = 'avlr-title';
-      label.textContent = name;
-      row.append(label, ...actions.map(([text, run]) => {
-        const b = document.createElement('button');
-        b.className = 'avlr-btn';
-        b.textContent = text;
-        b.setAttribute('aria-label', `${text} ${name}`);
-        b.onclick = run;
-        return b;
-      }));
-      rows.push(row);
-    };
+    const addRow = (name, actions) => rows.push(_panelRow(name, actions));
     _requests.forEach((name, uid) => addRow(`${name} wants to join`, [
       ['Accept', () => _acceptGuest(uid)],
       ['Decline', () => { _broadcast.sendGuest(uid, { type: 'decline' }); _dropGuest(uid); }],
@@ -869,9 +915,8 @@ async function _liveRoomInit(container, roomId) {
   }
 
   AVLRoom.toggleGuestPanel = function () {
-    const panel = document.getElementById('avlr-guest-panel');
+    _togglePanel('avlr-guest-panel', 'avlr-viewer-panel');
     _drawGuestPanel();
-    panel.style.display = panel.style.display === 'none' ? '' : 'none';
   };
 
   // ── Guest boxes: viewer side ───────────────────────────────────────
@@ -890,8 +935,9 @@ async function _liveRoomInit(container, roomId) {
       cam: _guestStream.getVideoTracks()[0]?.enabled, mic: _guestStream.getAudioTracks()[0]?.enabled,
     });
   }
+  const _myName = user?.profile?.displayName || user?.username || 'Viewer';
   function _askToJoin() {
-    _tellHost({ type: 'request', name: user.profile?.displayName || user.username });
+    _tellHost({ type: 'request', name: _myName });
   }
 
   function _drawGuestButtons() {
@@ -951,6 +997,7 @@ async function _liveRoomInit(container, roomId) {
   function _useGuestChannel(channel) {
     _guestChannel = channel;
     channel.onopen = () => {
+      _tellHost({ type: 'hello', name: _myName }); // for the host's viewer list
       if (_guestStream) _tellHostMedia(true);                // back after a dropped connection
       else if (_guestState === 'asked') _askToJoin();
       else _tellHost({ type: 'leave' });                     // page reloaded: free any old box
@@ -1067,6 +1114,7 @@ async function _liveRoomInit(container, roomId) {
 
     if (_isHost) {
       document.getElementById('avlr-host-controls').style.display = '';
+      document.getElementById('avlr-viewers').disabled = false; // opens the viewer list
       document.getElementById('avlr-like').disabled = true; // hosts see likes, viewers give them
       _saveLikes = likeCount => {
         updateDoc(doc(fs, 'liveRooms', roomId), { likeCount })
@@ -1083,9 +1131,7 @@ async function _liveRoomInit(container, roomId) {
         });
       };
       (roomData.blockedUids || []).forEach(uid => _blocked.set(uid, 'Blocked user'));
-      try {
-        new Map(JSON.parse(localStorage.getItem(_blockedKey) || '[]')).forEach((name, uid) => _blocked.set(uid, name));
-      } catch { /* storage off */ }
+      _avlSavedBlocks(myUid).forEach((name, uid) => _blocked.set(uid, name));
       if (_blocked.size > (roomData.blockedUids || []).length) _saveBlocked([..._blocked.keys()]);
       chatEl.addEventListener('click', e => {
         const name = e.target.closest('[data-uid]');
@@ -1121,13 +1167,23 @@ async function _liveRoomInit(container, roomId) {
     // ── 3b. Live video: host sends, viewers receive ──────────────────
     // Not awaited, so chat and room status never wait for the video.
     const hostUid = roomData.ownerUid || roomData.hostId;
+    let watchRun = 0; // a run that was cut off must not touch the screen any more
     function startWatching() {
+      const run     = ++watchRun;
+      const current = () => run === watchRun;
       _avlWatchHost({
-        roomId, hostUid, onStream: _playRemote, onStatus: _setVideoStatus,
+        roomId, hostUid,
+        onStream: stream => { if (current()) _playRemote(stream); },
+        onStatus: text => { if (current()) _setVideoStatus(text); },
         onLikeChannel: _useLikeChannel, onGuestChannel: _useGuestChannel, camera: () => _guestStream,
       })
-        .then(watch => { _watch = watch; _holdVideo(watch.stop); })
+        .then(watch => {
+          if (!current()) { watch.stop(); return; }
+          _watch = watch;
+          _holdVideo(watch.stop);
+        })
         .catch(err => {
+          if (!current()) return;
           console.error('[AVL] Live video unavailable:', err);
           _setVideoStatus('Live video is unavailable. Please reload the page.');
         });
@@ -1141,6 +1197,7 @@ async function _liveRoomInit(container, roomId) {
       shutOut = !shutOut;
       document.querySelector('.avlr-bottom').style.display = shutOut ? 'none' : '';
       if (shutOut) {
+        watchRun++;
         _stopMedia();
         document.getElementById('avlr-video').srcObject = null;
         document.getElementById('avlr-unmute').style.display = 'none';
@@ -1165,7 +1222,8 @@ async function _liveRoomInit(container, roomId) {
       };
       _avlHostBroadcast({
         roomId, hostUid, tracksFor: _tracksFor, onError, onViewerCount, onLikes: _receiveLikes,
-        onGuestMessage: _onGuestMessage, onViewerGone: _dropGuest, isBlocked: _isBlocked,
+        onGuestMessage: _onGuestMessage, onViewerGone: _dropGuest,
+        onViewersChanged: _drawViewerPanel, isBlocked: _isBlocked,
       })
         .then(broadcast => { _broadcast = broadcast; _holdVideo(broadcast.stop); })
         .catch(onError);
@@ -1464,9 +1522,9 @@ function _avlIceSink(pc, sid) {
   return { update(candidates) { latest = candidates; flush(); }, flush };
 }
 
-/** HOST: answer every viewer that asks for this room. Returns { stop, refreshTracks, streamFrom, sendGuest, dropViewer }. */
+/** HOST: answer every viewer that asks for this room. Returns { stop, refreshTracks, streamFrom, sendGuest, dropViewer, viewers }. */
 async function _avlHostBroadcast({
-  roomId, hostUid, tracksFor, onError, onViewerCount, onLikes, onGuestMessage, onViewerGone, isBlocked,
+  roomId, hostUid, tracksFor, onError, onViewerCount, onLikes, onGuestMessage, onViewerGone, onViewersChanged, isBlocked,
 }) {
   const { db, sdk, uid } = await _avlSignaling();
   if (uid !== hostUid) throw new Error('Signed-in account does not own this room');
@@ -1477,9 +1535,12 @@ async function _avlHostBroadcast({
 
   // Only peers actually receiving video count as watching.
   function reportCount() {
-    let count = 0;
-    if (!stopped) peers.forEach(p => { if (p.pc.connectionState === 'connected') count++; });
+    const count = viewers().length;
     if (count !== lastCount) { lastCount = count; onViewerCount(count); }
+    onViewersChanged(); // someone may have left just as someone else joined
+  }
+  function viewers() {
+    return [...peers].filter(([, p]) => p.pc.connectionState === 'connected').map(([uid]) => uid);
   }
 
   function clearNode(viewerUid) {
@@ -1600,7 +1661,7 @@ async function _avlHostBroadcast({
     reportCount();
   }
 
-  return { stop, refreshTracks, streamFrom, sendGuest, dropViewer };
+  return { stop, refreshTracks, streamFrom, sendGuest, dropViewer, viewers };
 }
 
 /** VIEWER: connect to the host, reconnecting until stopped. Returns { stop, sendCamera }. */

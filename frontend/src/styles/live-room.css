@@ -30,7 +30,8 @@
 }
 .avlr-badge { padding: 2px 8px; border-radius: 12px; background: #e01e1e; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em; }
 .avlr-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
-.avlr-viewers { flex-shrink: 0; font-size: 0.8rem; }
+.avlr-viewers { flex-shrink: 0; min-height: 44px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; font-size: 0.8rem; }
+.avlr-viewers:enabled { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 
 .avlr-btn {
   flex-shrink: 0; min-width: 44px; min-height: 44px; padding: 0 12px;
@@ -95,5 +96,5 @@
 /* Hidden players for the mixer; must stay "visible" or phones pause them. */
 .avlr-sources { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0.01; pointer-events: none; }
 .avlr-panel .avlr-row { flex-wrap: wrap; }
-.avlr-panel .avlr-title { flex: 1 0 100%; }
+.avlr-panel .avlr-title:has(+ button + button) { flex: 1 0 100%; } /* several buttons: name gets its own line */
 button.avlr-chat-name { padding: 4px 0; border: 0; background: none; font: inherit; font-weight: 600; text-shadow: inherit; text-decoration: underline dotted; cursor: pointer; }
