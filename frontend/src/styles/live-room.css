@@ -1,0 +1,80 @@
+/* AVENORA — Live Room: full-screen video with chat and controls on top.
+   Sits above the site navigation (250) and below modals (300). */
+.avlr-room {
+  position: fixed; top: 0; left: 0; z-index: 260;
+  width: 100%; height: 100vh; height: 100dvh;
+  overflow: hidden; background: #000; color: #fff;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
+}
+.avlr-room video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.avlr-room video.avlr-fill { object-fit: cover; }
+
+.avlr-status {
+  position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+  padding: 24px; text-align: center; background: rgba(0,0,0,0.6); pointer-events: none;
+}
+
+.avlr-top, .avlr-bottom {
+  position: absolute; left: 0; right: 0; z-index: 2;
+  padding: 10px max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+}
+.avlr-top {
+  top: 0; display: flex; align-items: center; gap: 8px;
+  padding-top: max(10px, env(safe-area-inset-top));
+  background: linear-gradient(rgba(0,0,0,0.65), transparent);
+}
+.avlr-bottom {
+  bottom: 0; padding-bottom: max(10px, env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, rgba(0,0,0,0.7));
+}
+.avlr-badge { padding: 2px 8px; border-radius: 12px; background: #e01e1e; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em; }
+.avlr-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+.avlr-viewers { flex-shrink: 0; font-size: 0.8rem; }
+
+.avlr-btn {
+  flex-shrink: 0; min-width: 44px; min-height: 44px; padding: 0 12px;
+  border: 1px solid rgba(255,255,255,0.25); border-radius: 22px;
+  background: rgba(0,0,0,0.45); color: #fff; font: inherit; font-size: 0.85rem; cursor: pointer;
+}
+.avlr-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.avlr-btn-end { margin-left: auto; background: #b81414; }
+.avlr-host-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+
+.avlr-chat {
+  max-width: 560px; max-height: 30vh; margin-bottom: 8px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 6px;
+  font-size: 0.9rem; overflow-wrap: anywhere; text-shadow: 0 1px 3px #000;
+}
+.avlr-chat p { margin: 0; color: rgba(255,255,255,0.75); }
+.avlr-chat-name { font-weight: 600; color: var(--avenora-gold, #ffd35c); }
+.avlr-row { display: flex; align-items: center; gap: 8px; }
+.avlr-row input {
+  flex: 1; min-width: 0; min-height: 44px; padding: 0 16px;
+  border: 1px solid rgba(255,255,255,0.25); border-radius: 22px;
+  background: rgba(0,0,0,0.45); color: #fff; font-size: 16px; /* 16px stops iPhone zooming in */
+  user-select: text; -webkit-user-select: text;
+}
+.avlr-row input::placeholder { color: rgba(255,255,255,0.7); }
+.avlr-like { font-weight: 700; font-variant-numeric: tabular-nums; }
+.avlr-like:disabled { cursor: default; }
+
+.avlr-unmute { position: absolute; top: 50%; left: 50%; z-index: 3; transform: translate(-50%, -50%); display: none; }
+.avlr-ended {
+  position: absolute; inset: 0; z-index: 5; display: none; flex-direction: column;
+  align-items: center; justify-content: center; background: rgba(0,0,0,0.88);
+}
+
+.avlr-heart {
+  position: absolute; z-index: 4; font-size: 2.4rem; line-height: 1; pointer-events: none;
+  animation: avlr-float 1.1s ease-out forwards;
+}
+@keyframes avlr-float {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(0.4); }
+  20%  { opacity: 1; transform: translate(-50%, -70%) scale(1.15); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--drift, 0px)), -380%) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .avlr-heart { animation-name: avlr-fade; }
+  @keyframes avlr-fade { from { opacity: 1; } to { opacity: 0; } }
+}

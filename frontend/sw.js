@@ -1,5 +1,5 @@
 /**
- * AVENORA — Service Worker v64
+ * AVENORA — Service Worker v65
  *
  * Live video: viewers now receive the host's stream (WebRTC)
  * Deployment-aware: detects GitHub Pages vs Firebase Hosting automatically.
@@ -48,8 +48,8 @@ _messaging.onBackgroundMessage((payload) => {
 
 // ── Cache identity ───────────────────────────────────────────────────────────
 // SW_VERSION is embedded at build time so the diagnostic panel can read it.
-const SW_VERSION  = 'v64';
-const CACHE_NAME  = 'avenora-cache-v64';
+const SW_VERSION  = 'v65';
+const CACHE_NAME  = 'avenora-cache-v65';
 
 // Prefixes of ALL old caches that must be wiped on activate.
 // Covers every previous Avenora and Shadow Nexus name that may be installed
@@ -119,6 +119,7 @@ const OLD_CACHE_PREFIXES = [
   'avenora-cache-v61', // v61 — evict: accurate live viewer count
   'avenora-cache-v62', // v62 — evict
   'avenora-cache-v63', // v63 — evict: third-party video relays removed
+  'avenora-cache-v64', // v64 — evict: full-screen live room, tap to like
   'legend-cache',     // old legend-universe names
   'shadow-nexus',     // old Shadow Nexus caches
   'snx-cache',
@@ -159,6 +160,7 @@ const STATIC_ASSETS = [
   `${BASE}/src/styles/chat-extended.css`,
   `${BASE}/src/styles/companion.css`,
   `${BASE}/src/styles/responsive.css`,
+  `${BASE}/src/styles/live-room.css`,
   `${BASE}/src/styles/customize.css`,
   `${BASE}/src/styles/theme-control.css`,
   `${BASE}/src/styles/dj-cosmic.css`,

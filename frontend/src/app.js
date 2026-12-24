@@ -14,8 +14,8 @@
  */
 
 // Build identifier — visible in DevTools console for version verification
-const AVENORA_BUILD = 'v64-2026-12-24';
-console.info('[AVENORA] Build:', AVENORA_BUILD, '— SW: avenora-cache-v64');
+const AVENORA_BUILD = 'v65-2026-12-24';
+console.info('[AVENORA] Build:', AVENORA_BUILD, '— SW: avenora-cache-v65');
 window.AVENORA_BUILD = AVENORA_BUILD;
 
 (function () {

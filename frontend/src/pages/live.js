@@ -515,52 +515,83 @@ function _liveRoomHTML(roomId) {
       </div>`;
   }
   return `
-    <div style="padding:var(--space-lg);max-width:900px;margin:0 auto">
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:var(--space-md)">
-        <button class="btn btn-ghost btn-sm" onclick="navigateTo('live')">← Live Hub</button>
-        <span id="avlr-live-badge" style="font-size:0.72rem;font-weight:700;color:#ff3232;letter-spacing:0.1em;background:rgba(255,50,50,0.12);padding:2px 8px;border-radius:12px;border:1px solid rgba(255,50,50,0.3)">LIVE</span>
-        <span id="avlr-title" style="font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">Loading…</span>
-        <span id="avlr-viewers" style="margin-left:auto;font-size:0.8rem;color:var(--text-muted)"></span>
+    <div id="avlr-room" class="avlr-room">
+      <video id="avlr-video" autoplay playsinline></video>
+      <div id="avlr-video-status" class="avlr-status" role="status"></div>
+
+      <div class="avlr-top">
+        <button class="avlr-btn" onclick="navigateTo('live')" aria-label="Back to Live Hub">←</button>
+        <span id="avlr-live-badge" class="avlr-badge">LIVE</span>
+        <span id="avlr-title" class="avlr-title">Loading…</span>
+        <span id="avlr-viewers" class="avlr-viewers"></span>
+        <button id="avlr-fullscreen" class="avlr-btn" aria-label="Toggle full screen" style="display:none">⛶</button>
       </div>
 
-      <!-- Video area -->
-      <div style="background:#080808;border-radius:10px;overflow:hidden;margin-bottom:var(--space-md);aspect-ratio:16/9;position:relative">
-        <video id="avlr-video" autoplay playsinline style="width:100%;height:100%;object-fit:contain;display:block"></video>
-        <div id="avlr-video-status" role="status" style="position:absolute;inset:0;align-items:center;justify-content:center;text-align:center;padding:16px;color:#fff;background:rgba(0,0,0,0.6);display:none"></div>
-        <button id="avlr-unmute" class="btn btn-primary btn-sm" style="position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:none">🔊 Tap for sound</button>
-        <!-- ended-overlay: starts HIDDEN (display:none only — no second display value) -->
-        <div id="avlr-ended-overlay" style="position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,0.85);display:none">
-          <div style="font-size:2.5rem;margin-bottom:12px">📡</div>
-          <h3 style="margin-bottom:8px">Stream Ended</h3>
-          <button class="btn btn-primary" onclick="navigateTo('live')">← Back to Live Hub</button>
-        </div>
-      </div>
+      <button id="avlr-unmute" class="avlr-btn avlr-unmute">🔊 Tap for sound</button>
 
-      <!-- Host controls (shown for room creator) -->
-      <div id="avlr-host-controls" style="display:none;margin-bottom:var(--space-md)">
-        <div class="card" style="border-color:rgba(255,50,50,0.3);padding:var(--space-md)">
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button id="avlr-btn-cam"  class="btn btn-ghost btn-sm" onclick="AVLRoom.toggleCam()">📷 Cam: ON</button>
-            <button id="avlr-btn-mic"  class="btn btn-ghost btn-sm" onclick="AVLRoom.toggleMic()">🎤 Mic: ON</button>
-            <button class="btn btn-ghost btn-sm danger" style="margin-left:auto" onclick="AVLRoom.endLive()">⏹ End Stream</button>
-          </div>
+      <div class="avlr-bottom">
+        <!-- Host controls (shown for room creator) -->
+        <div id="avlr-host-controls" class="avlr-host-controls" style="display:none">
+          <button id="avlr-btn-cam" class="avlr-btn" onclick="AVLRoom.toggleCam()">📷 Cam: ON</button>
+          <button id="avlr-btn-mic" class="avlr-btn" onclick="AVLRoom.toggleMic()">🎤 Mic: ON</button>
+          <button class="avlr-btn avlr-btn-end" onclick="AVLRoom.endLive()">⏹ End Stream</button>
         </div>
-      </div>
-
-      <!-- Chat -->
-      <div class="card" style="padding:var(--space-md)">
-        <h4 style="margin-bottom:var(--space-sm)">Live Chat</h4>
-        <div id="avlr-chat" style="height:240px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:var(--space-sm);font-size:0.85rem">
-          <p style="color:var(--text-muted);text-align:center;margin:auto">Chat loading…</p>
-        </div>
-        <div id="avlr-chat-input-wrap" style="display:flex;gap:8px">
-          <input class="form-input" id="avlr-chat-input" placeholder="Say something…" maxlength="300" style="flex:1"
+        <div id="avlr-chat" class="avlr-chat" aria-label="Live chat"><p>Chat loading…</p></div>
+        <div id="avlr-chat-input-wrap" class="avlr-row">
+          <input id="avlr-chat-input" placeholder="Say something…" aria-label="Chat message" maxlength="300"
             onkeydown="if(event.key==='Enter')AVLRoom.sendChat()">
-          <button class="btn btn-primary btn-sm" onclick="AVLRoom.sendChat()">Send</button>
+          <button class="avlr-btn" onclick="AVLRoom.sendChat()">Send</button>
+          <button id="avlr-like" class="avlr-btn avlr-like" aria-label="Like this live">❤️ <span id="avlr-likes">0</span></button>
         </div>
+      </div>
+
+      <div id="avlr-ended-overlay" class="avlr-ended">
+        <div style="font-size:2.5rem;margin-bottom:12px">📡</div>
+        <h3 style="margin-bottom:8px">Stream Ended</h3>
+        <button class="btn btn-primary" onclick="navigateTo('live')">← Back to Live Hub</button>
       </div>
     </div>
   `;
+}
+
+/** Full-screen behaviour of the room: video fit, keyboard, full-screen button. */
+function _avlRoomLayout() {
+  const room = document.getElementById('avlr-room');
+  const vid  = document.getElementById('avlr-video');
+  const btn  = document.getElementById('avlr-fullscreen');
+  const vv   = window.visualViewport;
+
+  // Fill the screen when video and screen are the same way round; otherwise
+  // filling would cut most of the picture off, so show all of it.
+  function fit() {
+    if (!vid.videoWidth) return;
+    const sameWay = (vid.videoWidth > vid.videoHeight) === (window.innerWidth > window.innerHeight);
+    vid.classList.toggle('avlr-fill', sameWay);
+  }
+  // Keep the chat box above the on-screen keyboard.
+  function resize() {
+    if (vv && vv.scale === 1) {
+      room.style.height = `${vv.height}px`;
+      room.style.top    = `${vv.offsetTop}px`;
+    }
+    fit();
+  }
+  vid.addEventListener('loadedmetadata', fit);
+  vid.addEventListener('resize', fit); // the phone was turned
+  vv?.addEventListener('resize', resize);
+  vv?.addEventListener('scroll', resize);
+
+  if (document.fullscreenEnabled) {
+    btn.style.display = '';
+    btn.onclick = () => (document.fullscreenElement
+      ? document.exitFullscreen()
+      : document.documentElement.requestFullscreen()).catch(() => {});
+  }
+  return function stop() {
+    vv?.removeEventListener('resize', resize);
+    vv?.removeEventListener('scroll', resize);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  };
 }
 
 async function _liveRoomInit(container, roomId) {
@@ -574,13 +605,86 @@ async function _liveRoomInit(container, roomId) {
   let _unsubChat   = null;
   let _isHost      = false;
   let _localStream = null;   // host's camera/mic stream (handed off from setup page)
-  let _viewerCountUnsub = null;
   let _stopVideo   = null;   // stops the WebRTC broadcast (host) or playback (viewer)
   let _left        = false;  // set once the page is cleaned up
   let _streamEnded = false;  // guard — never flip to 'ended' more than once
   // Channel engine integration state — hoisted so cleanup() can access them
   let _channelHeartbeatTimer = null;
   let _channelStreamId = null;
+
+  // ── Likes ──────────────────────────────────────────────────────────
+  // A viewer's taps go to the host over the video connection. The host adds
+  // them up and saves the total, because only the host may update the room.
+  let _likes        = 0;     // total shown on this screen
+  let _unsentLikes  = 0;     // viewer: taps waiting for the connection
+  let _likeChannel  = null;  // viewer: data channel to the host
+  let _saveLikes    = null;  // host: writes the total to Firestore
+  let _likeTimer    = null;
+
+  function _showLikes(total) {
+    _likes = total;
+    const el = document.getElementById('avlr-likes');
+    if (el) el.textContent = total.toLocaleString();
+  }
+
+  function _floatHeart(x, y) {
+    const room = document.getElementById('avlr-room');
+    if (!room || room.querySelectorAll('.avlr-heart').length > 30) return;
+    const heart = document.createElement('div');
+    heart.className   = 'avlr-heart';
+    heart.textContent = '❤️';
+    heart.style.left  = `${x}px`;
+    heart.style.top   = `${y}px`;
+    heart.style.setProperty('--drift', `${Math.round(Math.random() * 60 - 30)}px`);
+    heart.addEventListener('animationend', () => heart.remove());
+    room.appendChild(heart);
+  }
+
+  // Hearts for other people's likes rise from the heart button.
+  function _heartsFromButton(count) {
+    const btn = document.getElementById('avlr-like')?.getBoundingClientRect();
+    if (!btn) return;
+    for (let i = 0; i < Math.min(count, 5); i++) {
+      setTimeout(() => _floatHeart(btn.left + btn.width / 2, btn.top - 10), i * 120);
+    }
+  }
+
+  function _sendLikes() {
+    if (!_unsentLikes || _likeChannel?.readyState !== 'open') return;
+    _likeChannel.send(String(_unsentLikes));
+    _unsentLikes = 0;
+  }
+
+  function _useLikeChannel(channel) {
+    _likeChannel = channel;
+    channel.onopen = _sendLikes;
+  }
+
+  // Host: count likes at once, save at most once a second.
+  function _receiveLikes(count) {
+    _showLikes(_likes + count);
+    _heartsFromButton(count);
+    _likeTimer ??= setTimeout(_flushLikes, 1000);
+  }
+
+  function _flushLikes() {
+    if (!_likeTimer) return;
+    clearTimeout(_likeTimer);
+    _likeTimer = null;
+    _saveLikes(_likes);
+  }
+
+  function _enableTapToLike() {
+    document.getElementById('avlr-room').addEventListener('click', e => {
+      const likeBtn = e.target.closest('#avlr-like');
+      if (_streamEnded || (!likeBtn && e.target.closest('button, input, a, .avlr-ended'))) return;
+      if (!user) { Modal.open('auth-modal'); return; }
+      if (likeBtn) _heartsFromButton(1); else _floatHeart(e.clientX, e.clientY);
+      _showLikes(_likes + 1);
+      _unsentLikes++;
+      _sendLikes();
+    });
+  }
 
   function _setVideoStatus(text) {
     const el = document.getElementById('avlr-video-status');
@@ -595,6 +699,7 @@ async function _liveRoomInit(container, roomId) {
   }
 
   function _stopMedia() {
+    _flushLikes();
     if (_stopVideo) { _stopVideo(); _stopVideo = null; }
     if (_localStream) { _localStream.getTracks().forEach(t => t.stop()); _localStream = null; }
   }
@@ -618,6 +723,8 @@ async function _liveRoomInit(container, roomId) {
     }
   }
 
+  const _stopLayout = _avlRoomLayout();
+
   // ── Helper: show the "Stream Ended" overlay exactly once ───────────
   function _showEndedOverlay() {
     if (_streamEnded) return;
@@ -632,7 +739,7 @@ async function _liveRoomInit(container, roomId) {
   try {
     const fs = await _avlFirestore();
     const { doc, getDoc, updateDoc, onSnapshot, collection, addDoc,
-            query, orderBy, limit, serverTimestamp } = await _avlFSImports();
+            query, orderBy, limitToLast, serverTimestamp } = await _avlFSImports();
 
     // ── 1. Load the room document ────────────────────────────────────
     // Use server-side getDoc; ignore pending-writes snapshots for this
@@ -642,6 +749,7 @@ async function _liveRoomInit(container, roomId) {
 
     if (!roomDoc.exists()) {
       _showEndedOverlay();
+      _stopLayout();
       return null;
     }
 
@@ -651,6 +759,7 @@ async function _liveRoomInit(container, roomId) {
     // Do NOT act on a 'live' room that just has a pending serverTimestamp.
     if (roomData.status === 'ended') {
       _showEndedOverlay();
+      _stopLayout();
       return null;
     }
 
@@ -661,8 +770,17 @@ async function _liveRoomInit(container, roomId) {
     document.getElementById('avlr-title').textContent    = roomData.title || 'Live Stream';
     document.getElementById('avlr-viewers').textContent  = `${roomData.viewerCount || 0} watching`;
 
+    _showLikes(roomData.likeCount || 0);
+
     if (_isHost) {
       document.getElementById('avlr-host-controls').style.display = '';
+      document.getElementById('avlr-like').disabled = true; // hosts see likes, viewers give them
+      _saveLikes = likeCount => {
+        updateDoc(doc(fs, 'liveRooms', roomId), { likeCount })
+          .catch(err => console.warn('[AVL] Like count update failed:', err.message));
+      };
+    } else {
+      _enableTapToLike();
     }
 
     // ── 3. Host camera — pick up the handed-off stream ───────────────
@@ -690,7 +808,7 @@ async function _liveRoomInit(container, roomId) {
     // Not awaited, so chat and room status never wait for the video.
     const hostUid = roomData.ownerUid || roomData.hostId;
     if (!_isHost) {
-      _avlWatchHost({ roomId, hostUid, onStream: _playRemote, onStatus: _setVideoStatus })
+      _avlWatchHost({ roomId, hostUid, onStream: _playRemote, onStatus: _setVideoStatus, onLikeChannel: _useLikeChannel })
         .then(_holdVideo)
         .catch(err => {
           console.error('[AVL] Live video unavailable:', err);
@@ -706,7 +824,7 @@ async function _liveRoomInit(container, roomId) {
         updateDoc(doc(fs, 'liveRooms', roomId), { viewerCount })
           .catch(err => console.warn('[AVL] Viewer count update failed:', err.message));
       };
-      _avlHostBroadcast({ roomId, hostUid, stream: _localStream, onError, onViewerCount })
+      _avlHostBroadcast({ roomId, hostUid, stream: _localStream, onError, onViewerCount, onLikes: _receiveLikes })
         .then(_holdVideo)
         .catch(onError);
     } else {
@@ -736,23 +854,31 @@ async function _liveRoomInit(container, roomId) {
       // Update viewer count display
       const el = document.getElementById('avlr-viewers');
       if (el) el.textContent = `${d.viewerCount || 0} watching`;
+
+      // The host's own total is always ahead of the saved one. A viewer's
+      // screen already includes their own taps, so only catch up, never back.
+      const newLikes = (d.likeCount || 0) - _likes;
+      if (!_isHost && newLikes > 0) {
+        _showLikes(d.likeCount);
+        _heartsFromButton(newLikes);
+      }
     });
 
     // ── 5. Live chat ─────────────────────────────────────────────────
     const chatQ = query(
       collection(fs, 'liveRooms', roomId, 'liveMessages'),
       orderBy('ts', 'asc'),
-      limit(100)
+      limitToLast(100)
     );
     _unsubChat = onSnapshot(chatQ, snap => {
       if (!chatEl) return;
       if (snap.empty) {
-        chatEl.innerHTML = '<p style="color:var(--text-muted);text-align:center;margin:auto">No messages yet</p>';
+        chatEl.innerHTML = '<p>No messages yet</p>';
         return;
       }
       chatEl.innerHTML = snap.docs.map(d => {
         const m = d.data();
-        return `<div><span style="font-weight:600;color:var(--avenora-gold)">${escapeHtml(m.name || 'User')}</span> <span style="color:var(--text-primary)">${escapeHtml(m.text || '')}</span></div>`;
+        return `<div><span class="avlr-chat-name">${escapeHtml(m.name || 'User')}</span> ${escapeHtml(m.text || '')}</div>`;
       }).join('');
       chatEl.scrollTop = chatEl.scrollHeight;
     });
@@ -862,12 +988,13 @@ async function _liveRoomInit(container, roomId) {
 
   } catch (err) {
     console.error('[AVL] Room init error:', err);
-    if (chatEl) chatEl.innerHTML = '<p style="color:var(--text-muted);text-align:center">Could not connect to this room.</p>';
+    if (chatEl) chatEl.innerHTML = '<p>Could not connect to this room.</p>';
   }
 
   // ── Cleanup — runs when the SPA navigates away from this page ──────
   return async function cleanup() {
     _left = true;
+    _stopLayout();
     // Unsubscribe Firestore listeners
     if (typeof _unsubRoom  === 'function') _unsubRoom();
     if (typeof _unsubChat  === 'function') _unsubChat();
@@ -931,7 +1058,7 @@ function _avlIceSink(pc, sid) {
 }
 
 /** HOST: answer every viewer that asks for this room. Returns a stop function. */
-async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCount }) {
+async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCount, onLikes }) {
   const { db, sdk, uid } = await _avlSignaling();
   if (uid !== hostUid) throw new Error('Signed-in account does not own this room');
   const { ref, set, push, remove, onValue } = sdk;
@@ -966,6 +1093,12 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCou
       if (!e.candidate || stopped) return;
       push(ref(db, `${base}/${viewerUid}/hostIce`), { sid: peer.sid, c: JSON.stringify(e.candidate) })
         .catch(err => console.warn('[AVL] Host ICE write failed:', err.message));
+    };
+    pc.ondatachannel = ({ channel }) => {
+      channel.onmessage = ({ data }) => {
+        const count = Math.min(parseInt(data, 10) || 0, 100); // cap what one message can add
+        if (count > 0 && !stopped) onLikes(count);
+      };
     };
     pc.onconnectionstatechange = () => {
       clearTimeout(peer.timer);
@@ -1014,7 +1147,7 @@ async function _avlHostBroadcast({ roomId, hostUid, stream, onError, onViewerCou
 }
 
 /** VIEWER: connect to the host, reconnecting until stopped. Returns a stop function. */
-async function _avlWatchHost({ roomId, hostUid, onStream, onStatus }) {
+async function _avlWatchHost({ roomId, hostUid, onStream, onStatus, onLikeChannel }) {
   const { db, sdk, uid } = await _avlSignaling();
   if (!uid) { onStatus('Sign in to watch this stream.'); return () => {}; }
   const { ref, set, push, remove, onValue, onDisconnect } = sdk;
@@ -1046,6 +1179,7 @@ async function _avlWatchHost({ roomId, hostUid, onStream, onStatus }) {
 
     pc.addTransceiver('video', { direction: 'recvonly' });
     pc.addTransceiver('audio', { direction: 'recvonly' });
+    onLikeChannel(pc.createDataChannel('likes'));
     pc.ontrack = e => { media.addTrack(e.track); };
     pc.onconnectionstatechange = () => {
       if (closed) return;

@@ -37,6 +37,7 @@
   <link rel="stylesheet" href="src/styles/hub.css">
   <link rel="stylesheet" href="src/styles/chat-extended.css">
   <link rel="stylesheet" href="src/styles/companion.css">
+  <link rel="stylesheet" href="src/styles/live-room.css">
   <!-- Universe Design System — new identity -->
   <link rel="stylesheet" href="src/styles/universe.css">
   <!-- Responsive overrides — must load last to win specificity -->
@@ -255,8 +256,8 @@
     window.AVENORA_BUILD = {
       version:         '2026.10.01-universe',
       buildTimestamp:  '2026-10-01T00:00:00Z',
-      swVersion:       'v64',
-      swCacheName:     'avenora-cache-v64',
+      swVersion:       'v65',
+      swCacheName:     'avenora-cache-v65',
       firebaseProject: 'avenora-6e147',
       basePath:        '/AVENORA12/',
     };
@@ -301,7 +302,7 @@
     })();
 
     // ── Production version diagnostic ─────────────────────────
-    console.info('[AVENORA] Production version: ' + window.AVENORA_VERSION + ' (SW: v64)');
+    console.info('[AVENORA] Production version: ' + window.AVENORA_VERSION + ' (SW: v65)');
 
     window.avenoraVersionCheck = function() {
       return {
