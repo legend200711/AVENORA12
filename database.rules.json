@@ -1,5 +1,6 @@
 {
   "rules": {
+
     "chat": {
       "$roomId": {
         "messages": {
@@ -30,43 +31,11 @@
       }
     },
 
-    "liveConnections": {
-      "$roomId": {
-        ".read": "auth != null",
-        "viewers": {
-          "$viewerUid": {
-            ".read": "auth != null",
-            "offer": {
-              ".write": "auth != null && auth.uid == $viewerUid"
-            },
-            "answer": {
-              ".write": "auth != null && auth.uid == $roomId"
-            },
-            "viewerIce": {
-              ".write": "auth != null && auth.uid == $viewerUid"
-            },
-            "hostIce": {
-              ".write": "auth != null && auth.uid == $roomId"
-            },
-            "$other": {
-              ".write": "auth != null && (auth.uid == $viewerUid || auth.uid == $roomId)"
-            }
-          }
-        }
-      }
-    },
-
-    "livePresence": {
-      "$roomId": {
-        ".read": "auth != null",
-        "host": {
-          ".write": "auth != null && auth.uid == $roomId"
-        },
-        "viewers": {
-          "$viewerUid": {
-            ".write": "auth != null && auth.uid == $viewerUid"
-          }
-        }
+    "presence": {
+      "$uid": {
+        ".read": true,
+        ".write": "auth != null && auth.uid == $uid",
+        ".validate": "newData.hasChildren(['online', 'lastSeen'])"
       }
     },
 
@@ -75,51 +44,134 @@
         ".read": "auth != null",
         "viewers": {
           "$viewerUid": {
-            ".read": "auth != null",
             "offer": {
+              ".write": "auth != null && auth.uid == $viewerUid"
+            },
+            "viewerIce": {
               ".write": "auth != null && auth.uid == $viewerUid"
             },
             "answer": {
               ".write": "auth != null && auth.uid == $roomId"
             },
-            "viewerIce": {
-              ".write": "auth != null && auth.uid == $viewerUid"
-            },
             "hostIce": {
               ".write": "auth != null && auth.uid == $roomId"
+            }
+          }
+        },
+        "offers": {
+          "$offerId": {
+            ".write": "auth != null",
+            ".validate": "newData.hasChildren(['from', 'sdp'])",
+            "from": {
+              ".validate": "newData.val() == auth.uid"
+            },
+            "$other": { ".validate": true }
+          }
+        },
+        "answers": {
+          "$answerId": {
+            ".write": "auth != null",
+            ".validate": "newData.hasChildren(['from', 'sdp'])",
+            "from": {
+              ".validate": "newData.val() == auth.uid"
+            },
+            "$other": { ".validate": true }
+          }
+        },
+        "iceCandidates": {
+          "$uid": {
+            ".write": "auth != null && auth.uid == $uid",
+            "$candidateId": {
+              ".validate": "newData.hasChildren(['candidate'])"
             }
           }
         }
       }
     },
 
-    "guestSignaling": {
+    "liveRooms": {
       "$roomId": {
         ".read": "auth != null",
-        "$guestUid": {
-          ".write": "auth != null && (auth.uid == $guestUid || auth.uid == $roomId)"
-        }
+        ".write": "auth != null && (!data.exists() ? newData.child('ownerUid').val() == auth.uid : data.child('ownerUid').val() == auth.uid)",
+        ".validate": "newData.hasChildren(['roomId', 'ownerUid', 'creatorId', 'platform', 'status']) && newData.child('ownerUid').val() == newData.child('creatorId').val() && newData.child('platform').val() == 'avenora'",
+        "ownerUid": {
+          ".validate": "newData.val() == auth.uid || data.val() == newData.val()"
+        },
+        "creatorId": {
+          ".validate": "newData.val() == auth.uid || data.val() == newData.val()"
+        },
+        "platform": {
+          ".validate": "newData.val() == 'avenora' && (!data.exists() || data.val() == newData.val())"
+        },
+        "viewerPresence": {
+          "$uid": {
+            ".read": "auth != null",
+            ".write": "auth != null && auth.uid == $uid"
+          }
+        },
+        "viewers": {
+          ".read": "auth != null",
+          ".write": "auth != null && data.parent().child('ownerUid').val() == auth.uid"
+        },
+        "likes": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        },
+        "$other": { ".validate": true }
       }
     },
 
-    "guestViewerSignaling": {
+    "liveConnections": {
       "$roomId": {
         ".read": "auth != null",
-        "$guestUid": {
-          "$viewerUid": {
-            ".write": "auth != null && (auth.uid == $guestUid || auth.uid == $roomId || auth.uid == $viewerUid)"
-          }
-        }
+        ".write": "auth != null"
       }
     },
 
     "liveGuests": {
       "$roomId": {
         ".read": "auth != null",
-        "$guestUid": {
-          ".write": "auth != null && (auth.uid == $guestUid || auth.uid == $roomId)"
+        ".write": "auth != null"
+      }
+    },
+
+    "guestRequests": {
+      "$roomId": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+
+    "guestSignaling": {
+      "$roomId": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+
+    "guestViewerSignaling": {
+      "$roomId": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+
+    "users": {
+      "$uid": {
+        "live": {
+          ".read": true,
+          ".write": "auth != null && auth.uid == $uid"
+        },
+        "online": {
+          ".read": true,
+          ".write": "auth != null && auth.uid == $uid"
         }
       }
+    },
+
+    "$other": {
+      ".read": false,
+      ".write": false
     }
   }
 }
