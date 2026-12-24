@@ -94,3 +94,6 @@
 .avlr-panel p { margin: 0; }
 /* Hidden players for the mixer; must stay "visible" or phones pause them. */
 .avlr-sources { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0.01; pointer-events: none; }
+.avlr-panel .avlr-row { flex-wrap: wrap; }
+.avlr-panel .avlr-title { flex: 1 0 100%; }
+button.avlr-chat-name { padding: 4px 0; border: 0; background: none; font: inherit; font-weight: 600; text-shadow: inherit; text-decoration: underline dotted; cursor: pointer; }

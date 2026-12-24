@@ -28,7 +28,7 @@ function _avlCreateMixer({ hostStream, hostName, holder }) {
   const ctx     = canvas.getContext('2d');
   const audio   = new (window.AudioContext || window.webkitAudioContext)();
   const viewers = audio.createMediaStreamDestination(); // what viewers hear: everyone
-  const guests  = new Map(); // uid → { name, video, source, mix, cam, mic }
+  const guests  = new Map(); // uid → { name, video, source, mix, cam, mic, muted }
   canvas.width = 720; canvas.height = 1280;
   audio.resume().catch(() => {});
 
@@ -49,9 +49,10 @@ function _avlCreateMixer({ hostStream, hostName, holder }) {
   const hostMic   = makeSource(hostStream);
   hostMic?.connect(viewers);
 
-  // Everyone but the guest themselves hears a guest.
-  function connectVoice(uid, source) {
-    if (!source) return;
+  // Everyone but the guest themselves hears a guest, unless the host muted them.
+  function connectVoice(uid) {
+    const { source, muted } = guests.get(uid);
+    if (!source || muted) return;
     source.connect(viewers);
     guests.forEach((g, other) => { if (other !== uid) source.connect(g.mix); });
   }
@@ -90,7 +91,7 @@ function _avlCreateMixer({ hostStream, hostName, holder }) {
     drawBox(boxes[0], hostVideo, hostName,
       own.getVideoTracks()[0]?.enabled ?? false, own.getAudioTracks()[0]?.enabled ?? false);
     let i = 1;
-    guests.forEach(g => drawBox(boxes[i++], g.video, g.name, g.cam, g.mic));
+    guests.forEach(g => drawBox(boxes[i++], g.video, g.name, g.cam, g.mic && !g.muted));
   }
   draw();
   const timer      = setInterval(draw, 1000 / 15);
@@ -99,18 +100,26 @@ function _avlCreateMixer({ hostStream, hostName, holder }) {
   return {
     videoTrack,
     has:   uid => guests.has(uid),
-    names: () => [...guests].map(([uid, g]) => ({ uid, name: g.name })),
+    names: () => [...guests].map(([uid, g]) => ({ uid, name: g.name, muted: g.muted })),
     /** Sound to send to one person: a guest's own voice is left out of theirs. */
     audioTrackFor: uid => (guests.get(uid)?.mix || viewers).stream.getAudioTracks()[0],
 
     add(uid, name, stream) {
       const mix = audio.createMediaStreamDestination();
       hostMic?.connect(mix);
-      guests.forEach(g => g.source?.connect(mix));
+      guests.forEach(g => { if (!g.muted) g.source?.connect(mix); });
       // The unmuted video element is how the host hears this guest.
-      const guest = { name, mix, video: makeVideo(stream, false), source: makeSource(stream), cam: true, mic: true };
+      const guest = { name, mix, video: makeVideo(stream, false), source: makeSource(stream), cam: true, mic: true, muted: false };
       guests.set(uid, guest);
-      connectVoice(uid, guest.source);
+      connectVoice(uid);
+    },
+    /** Host's mute: holds whatever the guest does with their own mic button. */
+    setMuted(uid, muted) {
+      const guest = guests.get(uid);
+      guest.muted = muted;
+      guest.video.muted = muted; // what the host hears
+      guest.source?.disconnect();
+      connectVoice(uid);
     },
     /** The guest reconnected: same box, new media. */
     setStream(uid, stream) {
@@ -119,7 +128,7 @@ function _avlCreateMixer({ hostStream, hostName, holder }) {
       guest.source = makeSource(stream);
       guest.video.srcObject = stream;
       guest.video.play().catch(() => {});
-      connectVoice(uid, guest.source);
+      connectVoice(uid);
     },
     setMedia(uid, { cam, mic }) { Object.assign(guests.get(uid), { cam: !!cam, mic: !!mic }); },
     remove(uid) {
@@ -128,7 +137,7 @@ function _avlCreateMixer({ hostStream, hostName, holder }) {
       guests.delete(uid);
       guest.source?.disconnect();
       hostMic?.disconnect(guest.mix);
-      guests.forEach(g => g.source?.disconnect(guest.mix));
+      guests.forEach(g => { if (!g.muted) g.source?.disconnect(guest.mix); });
       guest.video.srcObject = null;
       guest.video.remove();
     },
