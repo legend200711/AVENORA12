@@ -488,20 +488,13 @@ const _auth = getAuth(_app);
 const _db   = getFirestore(_app);
 const _rtdb = getDatabase(_app);
 
-/* ── STUN/TURN servers ── */
+/* ── STUN servers ── */
 const _ICE = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun3.l.google.com:19302' },
-    // Public TURN (openrelay) — allows NAT traversal on restricted networks
-    { urls: 'turn:openrelay.metered.ca:80',
-      username: 'openrelayproject', credential: 'openrelayproject' },
-    { urls: 'turn:openrelay.metered.ca:443',
-      username: 'openrelayproject', credential: 'openrelayproject' },
-    { urls: 'turns:openrelay.metered.ca:443',
-      username: 'openrelayproject', credential: 'openrelayproject' },
   ],
 };
 

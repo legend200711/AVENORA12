@@ -1,5 +1,5 @@
 /**
- * AVENORA — Service Worker v63
+ * AVENORA — Service Worker v64
  *
  * Live video: viewers now receive the host's stream (WebRTC)
  * Deployment-aware: detects GitHub Pages vs Firebase Hosting automatically.
@@ -48,8 +48,8 @@ _messaging.onBackgroundMessage((payload) => {
 
 // ── Cache identity ───────────────────────────────────────────────────────────
 // SW_VERSION is embedded at build time so the diagnostic panel can read it.
-const SW_VERSION  = 'v63';
-const CACHE_NAME  = 'avenora-cache-v63';
+const SW_VERSION  = 'v64';
+const CACHE_NAME  = 'avenora-cache-v64';
 
 // Prefixes of ALL old caches that must be wiped on activate.
 // Covers every previous Avenora and Shadow Nexus name that may be installed
@@ -117,7 +117,8 @@ const OLD_CACHE_PREFIXES = [
   'avenora-cache-v59', // v59 — evict: live video for viewers
   'avenora-cache-v60', // v60 — evict: show live video error details
   'avenora-cache-v61', // v61 — evict: accurate live viewer count
-  'avenora-cache-v62', // v62 — evict: TURN relay for live video
+  'avenora-cache-v62', // v62 — evict
+  'avenora-cache-v63', // v63 — evict: third-party video relays removed
   'legend-cache',     // old legend-universe names
   'shadow-nexus',     // old Shadow Nexus caches
   'snx-cache',

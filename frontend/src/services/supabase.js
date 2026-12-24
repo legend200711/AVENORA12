@@ -773,9 +773,6 @@
     },
   };
 
-  // Public project details, for page code that calls Edge Functions.
-  AvenoraStorage.project = { url: SUPABASE_URL, anonKey: SUPABASE_ANON };
-
   global.AvenoraStorage = AvenoraStorage;
 
 })(window);
