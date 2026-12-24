@@ -1051,7 +1051,7 @@ async function _avlWatchHost({ roomId, hostUid, onStream, onStatus }) {
     const ice   = _avlIceSink(pc, sid);
     const media = new MediaStream();
     const subs  = [];
-    let answered = false, closed = false;
+    let answered = false, closed = false, step = 'offer';
     closeCurrent = () => { closed = true; subs.forEach(u => u()); pc.close(); };
 
     pc.addTransceiver('video', { direction: 'recvonly' });
@@ -1074,6 +1074,7 @@ async function _avlWatchHost({ roomId, hostUid, onStream, onStatus }) {
 
     try {
       const offer = await pc.createOffer();
+      step = 'prepare';
       // Clear the previous attempt, and have the server clean up if we vanish.
       await Promise.all([
         remove(iceRef), onDisconnect(offerRef).remove(), onDisconnect(iceRef).remove(),
@@ -1084,15 +1085,19 @@ async function _avlWatchHost({ roomId, hostUid, onStream, onStatus }) {
         push(iceRef, { sid, c: JSON.stringify(e.candidate) })
           .catch(err => console.warn('[AVL] Viewer ICE write failed:', err.message));
       };
+      step = 'local';
       await pc.setLocalDescription(offer);
+      step = 'send';
       await set(offerRef, { sid, roomId, sdp: offer.sdp });
       if (closed) return;
 
+      step = 'receive';
       const onDenied = err => fail(err);
       subs.push(onValue(ref(db, `${base}/answer`), async snap => {
         const a = snap.val();
         if (!a || a.sid !== sid || answered || closed) return;
         answered = true;
+        step = 'answer';
         try {
           await pc.setRemoteDescription({ type: 'answer', sdp: a.sdp });
           ice.flush();
@@ -1110,7 +1115,9 @@ async function _avlWatchHost({ roomId, hostUid, onStream, onStatus }) {
     function fail(err) {
       if (closed) return;
       console.error('[AVL] Live video connection failed:', err);
-      retry('Could not connect to the video — retrying…', Math.min(2000 * attempt, 15000));
+      // Shown on screen so a viewer on a phone can report the actual cause.
+      const reason = `${step}: ${err.code || err.name || 'error'} — ${err.message}`.slice(0, 160);
+      retry(`Could not connect to the video — retrying… (${reason})`, Math.min(2000 * attempt, 15000));
     }
   }
 
